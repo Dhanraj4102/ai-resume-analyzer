@@ -1,5 +1,4 @@
-import type { ReactNode } from "react";
-import React, { createContext, useContext, useState } from "react";
+import { createContext, useContext, useState, type FC, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 
 interface AccordionContextType {
@@ -27,12 +26,12 @@ interface AccordionProps {
     className?: string;
 }
 
-export const Accordion: React.FC<AccordionProps> = ({
-                                                        children,
-                                                        defaultOpen,
-                                                        allowMultiple = false,
-                                                        className = "",
-                                                    }) => {
+export const Accordion: FC<AccordionProps> = ({
+    children,
+    defaultOpen,
+    allowMultiple = false,
+    className = "",
+}) => {
     const [activeItems, setActiveItems] = useState<string[]>(
         defaultOpen ? [defaultOpen] : []
     );
@@ -66,11 +65,10 @@ interface AccordionItemProps {
     className?: string;
 }
 
-export const AccordionItem: React.FC<AccordionItemProps> = ({
-                                                                id,
-                                                                children,
-                                                                className = "",
-                                                            }) => {
+export const AccordionItem: FC<AccordionItemProps> = ({
+    children,
+    className = "",
+}) => {
     return (
         <div className={`overflow-hidden border-b border-gray-200 ${className}`}>
             {children}
@@ -86,13 +84,13 @@ interface AccordionHeaderProps {
     iconPosition?: "left" | "right";
 }
 
-export const AccordionHeader: React.FC<AccordionHeaderProps> = ({
-                                                                    itemId,
-                                                                    children,
-                                                                    className = "",
-                                                                    icon,
-                                                                    iconPosition = "right",
-                                                                }) => {
+export const AccordionHeader: FC<AccordionHeaderProps> = ({
+    itemId,
+    children,
+    className = "",
+    icon,
+    iconPosition = "right",
+}) => {
     const { toggleItem, isItemActive } = useAccordion();
     const isActive = isItemActive(itemId);
 
@@ -121,6 +119,7 @@ export const AccordionHeader: React.FC<AccordionHeaderProps> = ({
 
     return (
         <button
+            type="button"
             onClick={handleClick}
             className={`
         w-full px-4 py-3 text-left
@@ -144,11 +143,11 @@ interface AccordionContentProps {
     className?: string;
 }
 
-export const AccordionContent: React.FC<AccordionContentProps> = ({
-                                                                      itemId,
-                                                                      children,
-                                                                      className = "",
-                                                                  }) => {
+export const AccordionContent: FC<AccordionContentProps> = ({
+    itemId,
+    children,
+    className = "",
+}) => {
     const { isItemActive } = useAccordion();
     const isActive = isItemActive(itemId);
 
@@ -160,7 +159,7 @@ export const AccordionContent: React.FC<AccordionContentProps> = ({
         ${className}
       `}
         >
-            <div className="px-4 py-3 ">{children}</div>
+            <div className="px-4 py-3">{children}</div>
         </div>
     );
 };

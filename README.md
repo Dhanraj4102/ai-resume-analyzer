@@ -1,87 +1,63 @@
-# Welcome to React Router!
+# Resumind — AI Resume Analyzer
 
-A modern, production-ready template for building full-stack React applications using React Router.
+An AI-powered ATS resume analyzer, actionable solution generator, and full resume rewriter built with **React Router v7**, **Tailwind CSS v4**, **pdfjs-dist**, and per-user isolated **IndexedDB** storage.
 
-[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/remix-run/react-router-templates/tree/main/default)
+## Architecture
 
-## Features
-
-- 🚀 Server-side rendering
-- ⚡️ Hot Module Replacement (HMR)
-- 📦 Asset bundling and optimization
-- 🔄 Data loading and mutations
-- 🔒 TypeScript by default
-- 🎉 TailwindCSS for styling
-- 📖 [React Router docs](https://reactrouter.com/)
+- **Built-in Account System**: Email/password registration, login, logout, and account management ([auth.server.ts](app/lib/auth.server.ts), [auth.tsx](app/routes/auth.tsx), [account.tsx](app/routes/account.tsx)) with salted `scrypt` password hashes in `.data/users.json` and signed `HttpOnly` session cookies.
+- **Per-User Local Storage & Backup (`IndexedDB`)**: Resumes, PDFs, compressed WebP previews, AI feedback, and drafts are stored privately per user in the browser ([storage.ts](app/lib/storage.ts)), with full JSON backup export/restore in [wipe.tsx](app/routes/wipe.tsx).
+- **Single-Pass Client PDF Processing**: Extracts text across all PDF pages and renders compressed WebP previews locally using `pdfjs-dist` ([pdf2img.ts](app/lib/pdf2img.ts)).
+- **Multi-Provider Free AI Backend with Automatic Fallback**: Server route `/api/ai` ([api.ai.ts](app/routes/api.ai.ts), [ai.server.ts](app/lib/ai.server.ts)) supports:
+  - **Google Gemini Free Tier** (`gemini-2.5-flash`)
+  - **Groq Free Tier** (`llama-3.3-70b-versatile`)
+  - **Local Ollama** (`qwen2.5:7b` — 100% free & offline)
+- **Interactive Fix & Rewrite Loop**: Apply individual AI solutions directly into your draft, compare against original resume text, re-score your edited draft (Before vs. After), and export as Markdown or print-ready PDF.
 
 ## Getting Started
 
-### Installation
-
-Install the dependencies:
-
+### 1. Install Dependencies
 ```bash
 npm install
 ```
 
-### Development
+### 2. Configure a Free AI Provider
+Copy `.env.example` to `.env` and set one (or more, for automatic fallback) of the following:
 
-Start the development server with HMR:
+- **Option A — Google Gemini (Free Tier, Recommended):**
+  Get a free API key from [Google AI Studio](https://aistudio.google.com/apikey):
+  ```env
+  AI_PROVIDER=gemini
+  GEMINI_API_KEY=your_key_here
+  GEMINI_MODEL=gemini-2.5-flash
+  ```
+- **Option B — Groq (Free Tier):**
+  Get a free API key from [Groq Console](https://console.groq.com/keys):
+  ```env
+  AI_PROVIDER=groq
+  GROQ_API_KEY=your_key_here
+  GROQ_MODEL=llama-3.3-70b-versatile
+  ```
+- **Option C — Local Ollama (100% Free & Offline):**
+  ```bash
+  ollama pull qwen2.5:7b
+  ```
+  ```env
+  AI_PROVIDER=ollama
+  OLLAMA_BASE_URL=http://localhost:11434
+  OLLAMA_MODEL=qwen2.5:7b
+  ```
 
+### 3. Run Development Server
 ```bash
 npm run dev
 ```
 
-Your application will be available at `http://localhost:5173`.
+Open `http://localhost:5173`.
 
-## Building for Production
-
-Create a production build:
-
+## Testing & Production Build
 ```bash
+npm test
+npm run typecheck
 npm run build
+npm run start
 ```
-
-## Deployment
-
-### Docker Deployment
-
-To build and run using Docker:
-
-```bash
-docker build -t my-app .
-
-# Run the container
-docker run -p 3000:3000 my-app
-```
-
-The containerized application can be deployed to any platform that supports Docker, including:
-
-- AWS ECS
-- Google Cloud Run
-- Azure Container Apps
-- Digital Ocean App Platform
-- Fly.io
-- Railway
-
-### DIY Deployment
-
-If you're familiar with deploying Node applications, the built-in app server is production-ready.
-
-Make sure to deploy the output of `npm run build`
-
-```
-├── package.json
-├── package-lock.json (or pnpm-lock.yaml, or bun.lockb)
-├── build/
-│   ├── client/    # Static assets
-│   └── server/    # Server-side code
-```
-
-## Styling
-
-This template comes with [Tailwind CSS](https://tailwindcss.com/) already configured for a simple default starting experience. You can use whatever CSS framework you prefer.
-
----
-
-Built with ❤️ using React Router.
