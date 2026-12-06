@@ -7,7 +7,9 @@ import { preloadPdfJs, processPdfForUpload } from "~/lib/pdf2img";
 import { requireSessionUser } from "~/lib/auth.server";
 import { saveFileBlob, saveResumeRecord } from "~/lib/storage";
 import { callAIService } from "~/lib/aiClient";
+import { getClientAISettings } from "~/lib/clientAI";
 import { extractErrorMessage, generateUUID } from "~/lib/utils";
+import { DEFAULT_AI_MODELS } from "../../constants";
 
 export const meta = () => [
   { title: "Resumind | Upload" },
@@ -61,18 +63,36 @@ const Upload = () => {
 
   useEffect(() => {
     let isActive = true;
+    const personal = getClientAISettings(user.id);
+
     fetch("/api/ai")
       .then((res) => res.json())
       .then((status: ProviderStatus) => {
-        if (isActive) setProviderStatus(status);
+        if (!isActive) return;
+        if (personal) {
+          setProviderStatus({
+            configured: true,
+            provider: personal.provider,
+            model: personal.model || DEFAULT_AI_MODELS[personal.provider],
+            message: status.message,
+          });
+        } else {
+          setProviderStatus(status);
+        }
       })
       .catch(() => {
-        // Ignore status check errors
+        if (isActive && personal) {
+          setProviderStatus({
+            configured: true,
+            provider: personal.provider,
+            model: personal.model || DEFAULT_AI_MODELS[personal.provider],
+          });
+        }
       });
     return () => {
       isActive = false;
     };
-  }, []);
+  }, [user.id]);
 
   useEffect(() => {
     if (!isProcessing) {
@@ -147,12 +167,15 @@ const Upload = () => {
       setStatusText(
         `Analyzing with ${providerStatus?.provider || "AI"}...`
       );
-      const feedback = await callAIService<Feedback>({
-        task: "feedback",
-        resumeText: pdfResult.resumeText,
-        jobTitle,
-        jobDescription,
-      });
+      const feedback = await callAIService<Feedback>(
+        {
+          task: "feedback",
+          resumeText: pdfResult.resumeText,
+          jobTitle,
+          jobDescription,
+        },
+        user.id
+      );
       if (!isMountedRef.current) return;
 
       setActiveStep(3);

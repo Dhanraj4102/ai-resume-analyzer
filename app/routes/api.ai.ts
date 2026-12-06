@@ -60,7 +60,11 @@ export async function action({ request }: Route.ActionArgs) {
                 jobTitle: body.jobTitle || "",
                 jobDescription: body.jobDescription || "",
             });
-            const data = await generateAIJson<Feedback>(prompt, normalizeFeedback);
+            const data = await generateAIJson<Feedback>(
+                prompt,
+                normalizeFeedback,
+                body.clientAI
+            );
             return Response.json({ ok: true, data }, { headers: NO_STORE_HEADERS });
         }
 
@@ -77,7 +81,8 @@ export async function action({ request }: Route.ActionArgs) {
             });
             const data = await generateAIJson<GeneratedSolution>(
                 prompt,
-                normalizeSolution
+                normalizeSolution,
+                body.clientAI
             );
             return Response.json({ ok: true, data }, { headers: NO_STORE_HEADERS });
         }
@@ -92,7 +97,7 @@ export async function action({ request }: Route.ActionArgs) {
         const data = await generateAIJson<{
             markdown: string;
             changesSummary: string[];
-        }>(prompt, normalizeImprovedDraft);
+        }>(prompt, normalizeImprovedDraft, body.clientAI);
         return Response.json({ ok: true, data }, { headers: NO_STORE_HEADERS });
     } catch (err) {
         const status = err instanceof PayloadValidationError ? err.status : 500;

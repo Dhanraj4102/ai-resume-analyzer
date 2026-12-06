@@ -3,6 +3,14 @@ const MAX_JOB_TITLE_CHARS = 300;
 const MAX_JOB_DESC_INPUT_CHARS = 30_000;
 const MAX_USER_NOTES_CHARS = 10_000;
 const MAX_SHORT_FIELD_CHARS = 1_000;
+const MAX_API_KEY_CHARS = 256;
+const MODEL_NAME_PATTERN = /^[a-zA-Z0-9._:/-]{1,100}$/;
+
+export interface ClientAIConfigPayload {
+    provider: "gemini" | "groq";
+    apiKey: string;
+    model?: string;
+}
 
 export type AIRequestPayload =
     | {
@@ -10,6 +18,7 @@ export type AIRequestPayload =
           resumeText: string;
           jobTitle?: string;
           jobDescription?: string;
+          clientAI?: ClientAIConfigPayload;
       }
     | {
           task: "solution";
@@ -21,6 +30,7 @@ export type AIRequestPayload =
           jobTitle?: string;
           jobDescription?: string;
           userContext?: string;
+          clientAI?: ClientAIConfigPayload;
       }
     | {
           task: "draft";
@@ -29,6 +39,7 @@ export type AIRequestPayload =
           jobDescription?: string;
           feedback: Feedback;
           userNotes?: string;
+          clientAI?: ClientAIConfigPayload;
       };
 
 export class PayloadValidationError extends Error {
@@ -251,6 +262,49 @@ function readOptionalBoundedString(
     return value;
 }
 
+function validateOptionalClientAI(
+    rawClientAI: unknown
+): ClientAIConfigPayload | undefined {
+    if (rawClientAI === undefined || rawClientAI === null) return undefined;
+    if (!isPlainObject(rawClientAI)) {
+        throw new PayloadValidationError("Invalid clientAI configuration.");
+    }
+
+    const provider = rawClientAI.provider;
+    if (provider !== "gemini" && provider !== "groq") {
+        throw new PayloadValidationError(
+            "Personal AI provider must be gemini or groq."
+        );
+    }
+
+    if (
+        typeof rawClientAI.apiKey !== "string" ||
+        !rawClientAI.apiKey.trim()
+    ) {
+        throw new PayloadValidationError("Personal API key is required.");
+    }
+    const apiKey = rawClientAI.apiKey.trim();
+    if (apiKey.length > MAX_API_KEY_CHARS || /[\r\n\0]/.test(apiKey)) {
+        throw new PayloadValidationError("Invalid API key format.");
+    }
+
+    let model: string | undefined;
+    if (rawClientAI.model !== undefined && rawClientAI.model !== null) {
+        if (typeof rawClientAI.model !== "string") {
+            throw new PayloadValidationError("Model name must be a string.");
+        }
+        const trimmedModel = rawClientAI.model.trim();
+        if (trimmedModel) {
+            if (!MODEL_NAME_PATTERN.test(trimmedModel)) {
+                throw new PayloadValidationError("Invalid model name.");
+            }
+            model = trimmedModel;
+        }
+    }
+
+    return { provider, apiKey, model };
+}
+
 export function validateAIRequestBody(raw: unknown): AIRequestPayload {
     if (!isPlainObject(raw)) {
         throw new PayloadValidationError("Invalid request payload.");
@@ -280,6 +334,7 @@ export function validateAIRequestBody(raw: unknown): AIRequestPayload {
         "jobDescription",
         MAX_JOB_DESC_INPUT_CHARS
     );
+    const clientAI = validateOptionalClientAI(raw.clientAI);
 
     if (task === "feedback") {
         return {
@@ -287,6 +342,7 @@ export function validateAIRequestBody(raw: unknown): AIRequestPayload {
             resumeText: raw.resumeText,
             jobTitle,
             jobDescription,
+            clientAI,
         };
     }
 
@@ -328,6 +384,7 @@ export function validateAIRequestBody(raw: unknown): AIRequestPayload {
                 "userContext",
                 MAX_USER_NOTES_CHARS
             ),
+            clientAI,
         };
     }
 
@@ -346,5 +403,6 @@ export function validateAIRequestBody(raw: unknown): AIRequestPayload {
             "userNotes",
             MAX_USER_NOTES_CHARS
         ),
+        clientAI,
     };
 }

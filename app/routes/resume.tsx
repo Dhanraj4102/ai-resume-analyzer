@@ -163,15 +163,18 @@ const Resume = () => {
 
     const resumeId = resumeData.id;
     const resumeText = await ensureResumeText(resumeData);
-    const generated = await callAIService<GeneratedSolution>({
-      task: "solution",
-      resumeText,
-      category: "ATS Compatibility",
-      tip: targetTip.tip,
-      jobTitle: resumeData.jobTitle,
-      jobDescription: resumeData.jobDescription,
-      userContext,
-    });
+    const generated = await callAIService<GeneratedSolution>(
+      {
+        task: "solution",
+        resumeText,
+        category: "ATS Compatibility",
+        tip: targetTip.tip,
+        jobTitle: resumeData.jobTitle,
+        jobDescription: resumeData.jobDescription,
+        userContext,
+      },
+      user.id
+    );
 
     await mutateResume(resumeId, (latest) => {
       const updatedTips = latest.feedback.ATS.tips.map((item, idx) =>
@@ -210,17 +213,20 @@ const Resume = () => {
 
     const resumeId = resumeData.id;
     const resumeText = await ensureResumeText(resumeData);
-    const generated = await callAIService<GeneratedSolution>({
-      task: "solution",
-      resumeText,
-      category: CATEGORY_LABELS[category],
-      tip: targetTip.tip,
-      explanation: targetTip.explanation,
-      originalSnippet: targetTip.originalSnippet,
-      jobTitle: resumeData.jobTitle,
-      jobDescription: resumeData.jobDescription,
-      userContext,
-    });
+    const generated = await callAIService<GeneratedSolution>(
+      {
+        task: "solution",
+        resumeText,
+        category: CATEGORY_LABELS[category],
+        tip: targetTip.tip,
+        explanation: targetTip.explanation,
+        originalSnippet: targetTip.originalSnippet,
+        jobTitle: resumeData.jobTitle,
+        jobDescription: resumeData.jobDescription,
+        userContext,
+      },
+      user.id
+    );
 
     await mutateResume(resumeId, (latest) => {
       const latestCategory = latest.feedback[category];
@@ -318,14 +324,17 @@ const Resume = () => {
     const generated = await callAIService<{
       markdown: string;
       changesSummary?: string[];
-    }>({
-      task: "draft",
-      resumeText,
-      jobTitle: resumeData.jobTitle,
-      jobDescription: resumeData.jobDescription,
-      feedback: resumeData.feedback,
-      userNotes,
-    });
+    }>(
+      {
+        task: "draft",
+        resumeText,
+        jobTitle: resumeData.jobTitle,
+        jobDescription: resumeData.jobDescription,
+        feedback: resumeData.feedback,
+        userNotes,
+      },
+      user.id
+    );
 
     await mutateResume(resumeId, (latest) => ({
       ...latest,
@@ -359,12 +368,15 @@ const Resume = () => {
     if (!resumeData || !resumeData.improvedDraft) return;
 
     const resumeId = resumeData.id;
-    const rescored = await callAIService<Feedback>({
-      task: "feedback",
-      resumeText: markdown,
-      jobTitle: resumeData.jobTitle,
-      jobDescription: resumeData.jobDescription,
-    });
+    const rescored = await callAIService<Feedback>(
+      {
+        task: "feedback",
+        resumeText: markdown,
+        jobTitle: resumeData.jobTitle,
+        jobDescription: resumeData.jobDescription,
+      },
+      user.id
+    );
 
     const draftScore: DraftScoreSnapshot = {
       overallScore: rescored.overallScore || 0,

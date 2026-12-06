@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
   Form,
   Link,
@@ -8,7 +8,10 @@ import {
 } from "react-router";
 import type { Route } from "./+types/account";
 import Navbar from "~/components/Navbar";
-import { testAIProviderConnection } from "~/lib/ai.server";
+import {
+  type ClientAIConfig,
+  testAIProviderConnection,
+} from "~/lib/ai.server";
 import {
   AuthValidationError,
   changeUserPassword,
@@ -16,6 +19,12 @@ import {
   requireSessionUser,
   updateUserProfile,
 } from "~/lib/auth.server";
+import {
+  clearClientAISettings,
+  type ClientAISettings,
+  getClientAISettings,
+  saveClientAISettings,
+} from "~/lib/clientAI";
 import {
   canManageEnvSettings,
   getMaskedAISettings,
@@ -154,7 +163,22 @@ export async function action({ request }: Route.ActionArgs) {
     }
 
     if (intent === "test-ai-connection") {
-      const result = await testAIProviderConnection();
+      const clientKey = String(formData.get("clientApiKey") || "").trim();
+      const clientProviderRaw = String(
+        formData.get("clientProvider") || ""
+      ).trim();
+      const clientModelRaw = String(formData.get("clientModel") || "").trim();
+
+      let override: ClientAIConfig | undefined;
+      if (clientKey) {
+        override = {
+          provider: clientProviderRaw === "groq" ? "groq" : "gemini",
+          apiKey: clientKey,
+          model: clientModelRaw || undefined,
+        };
+      }
+
+      const result = await testAIProviderConnection(override);
       return Response.json({
         ok: true,
         section: "ai",
@@ -196,6 +220,15 @@ const Account = () => {
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
   const [selectedProvider, setSelectedProvider] = useState(aiSettings.provider);
+  const [personalAI, setPersonalAI] = useState<ClientAISettings | null>(null);
+  const [personalProvider, setPersonalProvider] = useState<"gemini" | "groq">(
+    "gemini"
+  );
+  const [personalKeyInput, setPersonalKeyInput] = useState("");
+  const [personalModelInput, setPersonalModelInput] = useState<string>(
+    DEFAULT_AI_MODELS.gemini
+  );
+  const [personalNotice, setPersonalNotice] = useState<string | null>(null);
   const passwordFormRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
@@ -203,10 +236,47 @@ const Account = () => {
   }, [aiSettings.provider]);
 
   useEffect(() => {
+    const saved = getClientAISettings(user.id);
+    setPersonalAI(saved);
+    if (saved) {
+      setPersonalProvider(saved.provider);
+      setPersonalModelInput(saved.model || DEFAULT_AI_MODELS[saved.provider]);
+    }
+  }, [user.id]);
+
+  useEffect(() => {
     if (actionData?.ok && actionData.section === "password") {
       passwordFormRef.current?.reset();
     }
   }, [actionData]);
+
+  const handleSavePersonalKey = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const trimmedKey = personalKeyInput.trim();
+    if (!trimmedKey && !personalAI) {
+      setPersonalNotice("Please paste a Gemini or Groq API key first.");
+      return;
+    }
+
+    const nextSettings: ClientAISettings = {
+      provider: personalProvider,
+      apiKey: trimmedKey || personalAI!.apiKey,
+      model: personalModelInput.trim() || DEFAULT_AI_MODELS[personalProvider],
+    };
+    saveClientAISettings(user.id, nextSettings);
+    setPersonalAI(nextSettings);
+    setPersonalKeyInput("");
+    setPersonalNotice(
+      `Personal ${nextSettings.provider.toUpperCase()} key saved privately in your browser.`
+    );
+  };
+
+  const handleClearPersonalKey = () => {
+    clearClientAISettings(user.id);
+    setPersonalAI(null);
+    setPersonalKeyInput("");
+    setPersonalNotice("Personal browser AI key removed.");
+  };
 
   return (
     <main className="bg-[url('/images/bg-main.svg')] bg-cover bg-top">
@@ -225,10 +295,14 @@ const Account = () => {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-4">
                 <div>
                   <h3 className="text-lg sm:text-xl font-bold text-gray-900">
-                    AI Provider Configuration (.env)
+                    {canEditAISettings
+                      ? "AI Provider Configuration (.env)"
+                      : "AI Provider Configuration"}
                   </h3>
                   <p className="text-xs sm:text-sm text-gray-500">
-                    Keys are saved securely to your local .env file and never shown again in full.
+                    {canEditAISettings
+                      ? "Keys are saved securely to your local .env file and never shown again in full."
+                      : "Save your own free Gemini or Groq key privately in this browser, or use server Environment Variables."}
                   </p>
                 </div>
                 <Link
@@ -252,13 +326,13 @@ const Account = () => {
                 </div>
               )}
 
-              {!canEditAISettings && (
-                <div className="rounded-xl bg-badge-yellow text-badge-yellow-text px-4 py-2.5 text-xs sm:text-sm font-medium">
-                  Editing server .env keys is disabled in hosted production mode unless{" "}
-                  <code>RESUMIND_ALLOW_ENV_UI=true</code> is enabled.
+              {personalNotice && (
+                <div className="rounded-xl bg-indigo-50 text-[#4957eb] px-4 py-2.5 text-xs sm:text-sm font-medium">
+                  {personalNotice}
                 </div>
               )}
 
+              {canEditAISettings ? (
               <Form method="post">
                 <input type="hidden" name="intent" value="save-ai-settings" />
 
@@ -446,19 +520,152 @@ const Account = () => {
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="submit"
-                    disabled={isSubmitting || !canEditAISettings}
+                    disabled={isSubmitting}
                     className="primary-button !w-fit px-6 py-2.5 text-sm font-semibold disabled:opacity-60"
                   >
                     Save AI Settings to .env
                   </button>
                 </div>
               </Form>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  <div className="rounded-2xl bg-gray-50 border border-gray-100 p-4 flex flex-col gap-2 text-xs sm:text-sm text-gray-600">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-gray-900">
+                        Server Environment Status
+                      </span>
+                      <span
+                        className={`text-xs font-medium px-2.5 py-0.5 rounded-full ${
+                          aiSettings.hasGeminiKey || aiSettings.hasGroqKey
+                            ? "bg-badge-green text-badge-green-text"
+                            : "bg-badge-yellow text-badge-yellow-text"
+                        }`}
+                      >
+                        {aiSettings.hasGeminiKey
+                          ? `Gemini (${aiSettings.geminiKeyPreview})`
+                          : aiSettings.hasGroqKey
+                            ? `Groq (${aiSettings.groqKeyPreview})`
+                            : "No server key set"}
+                      </span>
+                    </div>
+                    <p>
+                      Server-wide keys are configured via hosting Environment Variables (e.g. Vercel{" "}
+                      <code>GEMINI_API_KEY</code> or <code>GROQ_API_KEY</code>). Below, you can also save your own personal key in this browser.
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleSavePersonalKey}>
+                    <div className="form-div">
+                      <label htmlFor="personal-ai-provider">
+                        Personal Browser AI Provider
+                      </label>
+                      <select
+                        id="personal-ai-provider"
+                        value={personalProvider}
+                        onChange={(e) => {
+                          const next = e.target.value as "gemini" | "groq";
+                          setPersonalProvider(next);
+                          setPersonalModelInput(DEFAULT_AI_MODELS[next]);
+                        }}
+                        className="w-full p-3.5 text-sm sm:text-base rounded-2xl border border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-[#8e98ff]/40 cursor-pointer"
+                      >
+                        <option value="gemini">
+                          Google Gemini (Free Tier — Recommended)
+                        </option>
+                        <option value="groq">Groq (Free Tier — Llama 3.3)</option>
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                      <div className="form-div">
+                        <label htmlFor="personal-api-key">
+                          {personalProvider === "gemini"
+                            ? "Gemini API Key "
+                            : "Groq API Key "}
+                          <a
+                            href={
+                              personalProvider === "gemini"
+                                ? "https://aistudio.google.com/apikey"
+                                : "https://console.groq.com/keys"
+                            }
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-[#606beb] hover:underline font-normal"
+                          >
+                            (Get free key)
+                          </a>
+                        </label>
+                        <input
+                          id="personal-api-key"
+                          type="password"
+                          autoComplete="off"
+                          value={personalKeyInput}
+                          onChange={(e) => setPersonalKeyInput(e.target.value)}
+                          placeholder={
+                            personalAI
+                              ? `Saved (${personalAI.provider.toUpperCase()} ••••${personalAI.apiKey.slice(-4)})`
+                              : "Paste your API key..."
+                          }
+                          className="!p-3 !text-sm !shadow-none border border-gray-200"
+                        />
+                      </div>
+                      <div className="form-div">
+                        <label htmlFor="personal-model">Model</label>
+                        <input
+                          id="personal-model"
+                          type="text"
+                          value={personalModelInput}
+                          onChange={(e) => setPersonalModelInput(e.target.value)}
+                          className="!p-3 !text-sm !shadow-none border border-gray-200"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="submit"
+                        className="primary-button !w-fit px-6 py-2.5 text-sm font-semibold"
+                      >
+                        Save Personal Key in Browser
+                      </button>
+                      {personalAI && (
+                        <button
+                          type="button"
+                          onClick={handleClearPersonalKey}
+                          className="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs sm:text-sm font-medium cursor-pointer"
+                        >
+                          Remove Personal Key
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                </div>
+              )}
 
               <Form
                 method="post"
                 className="!w-fit !flex-row !items-center !gap-0"
               >
                 <input type="hidden" name="intent" value="test-ai-connection" />
+                {personalAI && (
+                  <>
+                    <input
+                      type="hidden"
+                      name="clientProvider"
+                      value={personalAI.provider}
+                    />
+                    <input
+                      type="hidden"
+                      name="clientApiKey"
+                      value={personalAI.apiKey}
+                    />
+                    <input
+                      type="hidden"
+                      name="clientModel"
+                      value={personalAI.model || ""}
+                    />
+                  </>
+                )}
                 <button
                   type="submit"
                   disabled={isSubmitting}

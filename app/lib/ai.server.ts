@@ -1,8 +1,18 @@
-import { ensureEnvLoaded, validateOllamaBaseUrl } from "~/lib/env.server";
+import {
+    ensureEnvLoaded,
+    validateModelName,
+    validateOllamaBaseUrl,
+} from "~/lib/env.server";
 import { parseAIJsonResponse } from "~/lib/utils";
 import { DEFAULT_AI_MODELS } from "../../constants";
 
 export type AIProviderName = "gemini" | "groq" | "ollama";
+
+export interface ClientAIConfig {
+    provider: "gemini" | "groq";
+    apiKey: string;
+    model?: string;
+}
 
 export interface AIProviderStatus {
     configured: boolean;
@@ -85,25 +95,63 @@ function resolvePrimaryProvider(): AIProviderName {
     }
     if (process.env.GEMINI_API_KEY?.trim()) return "gemini";
     if (process.env.GROQ_API_KEY?.trim()) return "groq";
-    return "ollama";
+    if (process.env.OLLAMA_BASE_URL?.trim()) return "ollama";
+    return "gemini";
 }
 
-function resolveProviderChain(): ProviderConfig[] {
+function buildClientOverrideConfig(
+    override?: ClientAIConfig
+): ProviderConfig | null {
+    if (!override) return null;
+    const apiKey = override.apiKey?.trim();
+    if (!apiKey) return null;
+
+    const provider = override.provider === "groq" ? "groq" : "gemini";
+    const defaultModel = DEFAULT_MODELS[provider];
+    const model = override.model?.trim()
+        ? validateModelName(override.model, `${provider.toUpperCase()}_MODEL`)
+        : defaultModel;
+
+    return {
+        provider,
+        model,
+        apiKey,
+    };
+}
+
+function resolveProviderChain(override?: ClientAIConfig): ProviderConfig[] {
     ensureEnvLoaded();
 
+    const clientConfig = buildClientOverrideConfig(override);
     const primaryName = resolvePrimaryProvider();
     const primary = buildConfig(primaryName);
-    const chain: ProviderConfig[] = [primary];
+    const chain: ProviderConfig[] = clientConfig ? [clientConfig, primary] : [primary];
 
     const candidates: AIProviderName[] = ["gemini", "groq", "ollama"];
     for (const name of candidates) {
-        if (name === primaryName) continue;
+        if (name === primaryName && !clientConfig) continue;
+        if (
+            clientConfig &&
+            clientConfig.provider === name &&
+            primary.provider === name &&
+            !primary.apiKey
+        ) {
+            continue;
+        }
         if (name === "gemini" && process.env.GEMINI_API_KEY?.trim()) {
-            chain.push(buildConfig("gemini"));
+            const cfg = buildConfig("gemini");
+            if (!chain.some((c) => c.provider === "gemini" && c.apiKey === cfg.apiKey)) {
+                chain.push(cfg);
+            }
         } else if (name === "groq" && process.env.GROQ_API_KEY?.trim()) {
-            chain.push(buildConfig("groq"));
+            const cfg = buildConfig("groq");
+            if (!chain.some((c) => c.provider === "groq" && c.apiKey === cfg.apiKey)) {
+                chain.push(cfg);
+            }
         } else if (name === "ollama" && process.env.OLLAMA_BASE_URL?.trim()) {
-            chain.push(buildConfig("ollama"));
+            if (!chain.some((c) => c.provider === "ollama")) {
+                chain.push(buildConfig("ollama"));
+            }
         }
     }
 
@@ -122,7 +170,7 @@ export function getAIProviderStatus(): AIProviderStatus {
             model: primary.model,
             fallbackProviders,
             message:
-                "GEMINI_API_KEY is missing in your .env file. Add it in Account Settings or .env (free key at https://aistudio.google.com/apikey), or switch AI_PROVIDER to groq/ollama.",
+                "GEMINI_API_KEY is not configured. Add it in Environment Variables (or save your personal key in Account Settings).",
         };
     }
 
@@ -133,7 +181,7 @@ export function getAIProviderStatus(): AIProviderStatus {
             model: primary.model,
             fallbackProviders,
             message:
-                "GROQ_API_KEY is missing in your .env file. Add it in Account Settings or .env (free key at https://console.groq.com/keys), or switch AI_PROVIDER to gemini/ollama.",
+                "GROQ_API_KEY is not configured. Add it in Environment Variables (or save your personal key in Account Settings).",
         };
     }
 
@@ -303,14 +351,16 @@ async function invokeProvider(
 
 export async function generateAIJson<T>(
     prompt: string,
-    validator?: (raw: unknown) => T
+    validator?: (raw: unknown) => T,
+    override?: ClientAIConfig
 ): Promise<T> {
+    const clientConfig = buildClientOverrideConfig(override);
     const status = getAIProviderStatus();
-    if (!status.configured) {
+    if (!status.configured && !clientConfig) {
         throw new Error(status.message || "AI provider is not configured.");
     }
 
-    const chain = resolveProviderChain();
+    const chain = resolveProviderChain(override);
     const errors: { provider: AIProviderName; error: Error }[] = [];
 
     for (let i = 0; i < chain.length; i++) {
@@ -360,17 +410,20 @@ export async function generateAIJson<T>(
     throw new Error("All configured AI providers failed.");
 }
 
-export async function testAIProviderConnection(): Promise<{
+export async function testAIProviderConnection(
+    override?: ClientAIConfig
+): Promise<{
     provider: AIProviderName;
     model: string;
     latencyMs: number;
 }> {
+    const clientConfig = buildClientOverrideConfig(override);
     const status = getAIProviderStatus();
-    if (!status.configured) {
+    if (!status.configured && !clientConfig) {
         throw new Error(status.message || "AI provider is not configured.");
     }
 
-    const primary = resolveProviderChain()[0];
+    const primary = clientConfig || resolveProviderChain()[0];
     const started = Date.now();
     const rawText = await invokeProvider(
         primary,

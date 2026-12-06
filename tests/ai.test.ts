@@ -136,4 +136,44 @@ describe("ai.server", () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
         warnSpy.mockRestore();
     });
+
+    it("reports gemini unconfigured instead of defaulting to localhost ollama when no keys or ollama url are set", () => {
+        fs.writeFileSync(envPath, "", "utf8");
+        delete process.env.AI_PROVIDER;
+        delete process.env.GEMINI_API_KEY;
+        delete process.env.GROQ_API_KEY;
+        delete process.env.OLLAMA_BASE_URL;
+        ensureEnvLoaded(true);
+
+        const status = getAIProviderStatus();
+        expect(status.configured).toBe(false);
+        expect(status.provider).toBe("gemini");
+    });
+
+    it("uses a clientAI override when server env keys are absent", async () => {
+        fs.writeFileSync(envPath, "", "utf8");
+        delete process.env.AI_PROVIDER;
+        delete process.env.GEMINI_API_KEY;
+        delete process.env.GROQ_API_KEY;
+        delete process.env.OLLAMA_BASE_URL;
+        ensureEnvLoaded(true);
+
+        const fetchMock = vi.fn().mockResolvedValue(
+            new Response(
+                JSON.stringify({
+                    choices: [{ message: { content: '{"solution":"Client key ok"}' } }],
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } }
+            )
+        );
+        vi.stubGlobal("fetch", fetchMock);
+
+        const result = await generateAIJson<{ solution: string }>(
+            "test prompt",
+            undefined,
+            { provider: "groq", apiKey: "gsk_user_key" }
+        );
+        expect(result).toEqual({ solution: "Client key ok" });
+        expect(String(fetchMock.mock.calls[0][0])).toContain("api.groq.com");
+    });
 });

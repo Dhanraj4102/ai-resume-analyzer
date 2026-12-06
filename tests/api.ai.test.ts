@@ -137,4 +137,26 @@ describe("/api/ai route", () => {
     expect(body.data.ATS.score).toBe(82);
     expect(body.data.content).toEqual({ score: 0, tips: [] });
   });
+
+  it("rejects invalid clientAI overrides with 400", async () => {
+    const res = await action({
+      request: new Request("http://localhost:3000/api/ai", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: authCookie,
+        },
+        body: JSON.stringify({
+          task: "feedback",
+          resumeText: "Resume text",
+          clientAI: { provider: "ollama", apiKey: "secret" },
+        }),
+      }),
+      params: {},
+      context: {},
+      unstable_pattern: "/api/ai",
+    } as never);
+
+    expect(res.status).toBe(400);
+  });
 });

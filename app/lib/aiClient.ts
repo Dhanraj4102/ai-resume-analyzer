@@ -1,15 +1,22 @@
+import { getClientAISettings } from "~/lib/clientAI";
+
 const CLIENT_TIMEOUT_MS = 65_000;
 
-export async function callAIService<T>(payload: Record<string, unknown>): Promise<T> {
+export async function callAIService<T>(
+    payload: Record<string, unknown>,
+    userId?: string
+): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CLIENT_TIMEOUT_MS);
+    const clientAI = userId ? getClientAISettings(userId) : null;
+    const requestPayload = clientAI ? { ...payload, clientAI } : payload;
 
     let response: Response;
     try {
         response = await fetch("/api/ai", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(requestPayload),
             signal: controller.signal,
         });
     } catch (err) {
