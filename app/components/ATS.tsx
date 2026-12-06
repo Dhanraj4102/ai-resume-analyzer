@@ -1,5 +1,6 @@
 import type { FC } from "react";
 import { cn } from "~/lib/utils";
+import { clampScore, getScoreTier } from "~/lib/validation";
 import SolutionBox from "~/components/SolutionBox";
 
 interface ATSProps {
@@ -18,13 +19,16 @@ const ATS: FC<ATSProps> = ({
   onGenerateSolution,
   onApplyToDraft,
 }) => {
+  const safeScore = clampScore(score);
+  const tier = getScoreTier(safeScore);
+
   return (
     <div
       className={cn(
         "rounded-2xl shadow-md border border-gray-100 w-full bg-gradient-to-b to-white p-5 sm:p-8 flex flex-col gap-4",
-        score > 69
+        tier === "strong"
           ? "from-green-100"
-          : score > 49
+          : tier === "good"
             ? "from-yellow-100"
             : "from-red-100"
       )}
@@ -32,9 +36,9 @@ const ATS: FC<ATSProps> = ({
       <div className="flex flex-row gap-3 sm:gap-4 items-center">
         <img
           src={
-            score > 69
+            tier === "strong"
               ? "/icons/ats-good.svg"
-              : score > 49
+              : tier === "good"
                 ? "/icons/ats-warning.svg"
                 : "/icons/ats-bad.svg"
           }
@@ -42,7 +46,7 @@ const ATS: FC<ATSProps> = ({
           className="w-8 h-8 sm:w-10 sm:h-10 shrink-0"
         />
         <p className="text-xl sm:text-2xl font-semibold text-gray-900">
-          ATS Score - {score}/100
+          ATS Score - {safeScore}/100
         </p>
       </div>
 

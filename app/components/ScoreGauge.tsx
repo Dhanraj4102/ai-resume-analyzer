@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { clampScore } from "~/lib/validation";
+
+const DEFAULT_SEMICIRCLE_LENGTH = Math.PI * 40;
 
 const ScoreGauge = ({ score = 75 }: { score: number }) => {
-    const [pathLength, setPathLength] = useState(0);
+    const gradientId = useId();
+    const [pathLength, setPathLength] = useState(DEFAULT_SEMICIRCLE_LENGTH);
     const pathRef = useRef<SVGPathElement>(null);
 
-    const percentage = score / 100;
+    const safeScore = clampScore(score);
+    const percentage = safeScore / 100;
 
     useEffect(() => {
         if (pathRef.current) {
@@ -18,7 +23,7 @@ const ScoreGauge = ({ score = 75 }: { score: number }) => {
                 <svg viewBox="0 0 100 50" className="w-full h-full">
                     <defs>
                         <linearGradient
-                            id="gaugeGradient"
+                            id={gradientId}
                             x1="0%"
                             y1="0%"
                             x2="100%"
@@ -43,7 +48,7 @@ const ScoreGauge = ({ score = 75 }: { score: number }) => {
                         ref={pathRef}
                         d="M10,50 A40,40 0 0,1 90,50"
                         fill="none"
-                        stroke="url(#gaugeGradient)"
+                        stroke={`url(#${gradientId})`}
                         strokeWidth="10"
                         strokeLinecap="round"
                         strokeDasharray={pathLength}
@@ -52,7 +57,7 @@ const ScoreGauge = ({ score = 75 }: { score: number }) => {
                 </svg>
 
                 <div className="absolute inset-0 flex flex-col items-center justify-center pt-2">
-                    <div className="text-xl font-semibold pt-4">{score}/100</div>
+                    <div className="text-xl font-semibold pt-4">{safeScore}/100</div>
                 </div>
             </div>
         </div>

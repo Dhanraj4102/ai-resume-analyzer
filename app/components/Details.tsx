@@ -1,4 +1,5 @@
 import { cn } from "~/lib/utils";
+import ScoreBadge from "~/components/ScoreBadge";
 import SolutionBox from "~/components/SolutionBox";
 import {
   Accordion,
@@ -6,39 +7,6 @@ import {
   AccordionHeader,
   AccordionItem,
 } from "./Accordion";
-
-const ScoreBadge = ({ score }: { score: number }) => {
-  return (
-    <div
-      className={cn(
-        "flex flex-row gap-1 items-center px-2.5 py-0.5 rounded-[96px] shrink-0",
-        score > 69
-          ? "bg-badge-green"
-          : score > 39
-            ? "bg-badge-yellow"
-            : "bg-badge-red"
-      )}
-    >
-      <img
-        src={score > 69 ? "/icons/check.svg" : "/icons/warning.svg"}
-        alt="score"
-        className="size-3.5 sm:size-4"
-      />
-      <p
-        className={cn(
-          "text-xs sm:text-sm font-medium",
-          score > 69
-            ? "text-badge-green-text"
-            : score > 39
-              ? "text-badge-yellow-text"
-              : "text-badge-red-text"
-        )}
-      >
-        {score}/100
-      </p>
-    </div>
-  );
-};
 
 const CategoryHeader = ({
   title,
@@ -50,7 +18,7 @@ const CategoryHeader = ({
   return (
     <div className="flex flex-row flex-wrap gap-2.5 sm:gap-4 items-center py-1.5">
       <p className="text-lg sm:text-2xl font-semibold text-gray-900">{title}</p>
-      <ScoreBadge score={categoryScore} />
+      <ScoreBadge score={categoryScore} showNumeric />
     </div>
   );
 };

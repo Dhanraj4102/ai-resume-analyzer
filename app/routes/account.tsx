@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Form,
   Link,
@@ -12,11 +12,19 @@ import { testAIProviderConnection } from "~/lib/ai.server";
 import {
   AuthValidationError,
   changeUserPassword,
+  createSessionCookie,
   requireSessionUser,
   updateUserProfile,
 } from "~/lib/auth.server";
-import { getMaskedAISettings, updateEnvSettings } from "~/lib/env.server";
+import {
+  canManageEnvSettings,
+  getMaskedAISettings,
+  updateEnvSettings,
+  validateModelName,
+  validateOllamaBaseUrl,
+} from "~/lib/env.server";
 import { extractErrorMessage } from "~/lib/utils";
+import { DEFAULT_AI_MODELS } from "../../constants";
 
 export const meta = () => [
   { title: "Resumind | Account & AI Settings" },
@@ -26,7 +34,8 @@ export const meta = () => [
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireSessionUser(request);
   const aiSettings = getMaskedAISettings();
-  return { user, aiSettings };
+  const canEditAISettings = canManageEnvSettings(request);
+  return { user, aiSettings, canEditAISettings };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -61,35 +70,64 @@ export async function action({ request }: Route.ActionArgs) {
         throw new AuthValidationError("New passwords do not match.");
       }
 
-      await changeUserPassword({
+      const { user: updatedUser, tokenVersion } = await changeUserPassword({
         userId: user.id,
         currentPassword,
         newPassword,
       });
+      const cookie = await createSessionCookie(
+        updatedUser,
+        request,
+        tokenVersion
+      );
 
-      return Response.json({
-        ok: true,
-        section: "password",
-        message: "Password updated successfully.",
-      });
+      return Response.json(
+        {
+          ok: true,
+          section: "password",
+          message: "Password updated successfully.",
+        },
+        {
+          headers: {
+            "Set-Cookie": cookie,
+          },
+        }
+      );
     }
 
     if (intent === "save-ai-settings") {
+      if (!canManageEnvSettings(request)) {
+        throw new AuthValidationError(
+          "Server AI settings are managed by environment variables in this deployment.",
+          403
+        );
+      }
+
       const providerRaw = String(formData.get("aiProvider") || "gemini").trim();
       const provider =
         providerRaw === "groq" || providerRaw === "ollama" ? providerRaw : "gemini";
 
       const updates: Record<string, string> = {
         AI_PROVIDER: provider,
-        GEMINI_MODEL:
-          String(formData.get("geminiModel") || "").trim() || "gemini-2.5-flash",
-        GROQ_MODEL:
-          String(formData.get("groqModel") || "").trim() || "llama-3.3-70b-versatile",
-        OLLAMA_BASE_URL:
+        GEMINI_MODEL: validateModelName(
+          String(formData.get("geminiModel") || "").trim() ||
+            DEFAULT_AI_MODELS.gemini,
+          "GEMINI_MODEL"
+        ),
+        GROQ_MODEL: validateModelName(
+          String(formData.get("groqModel") || "").trim() ||
+            DEFAULT_AI_MODELS.groq,
+          "GROQ_MODEL"
+        ),
+        OLLAMA_BASE_URL: validateOllamaBaseUrl(
           String(formData.get("ollamaBaseUrl") || "").trim() ||
-          "http://localhost:11434",
-        OLLAMA_MODEL:
-          String(formData.get("ollamaModel") || "").trim() || "qwen2.5:7b",
+            "http://localhost:11434"
+        ),
+        OLLAMA_MODEL: validateModelName(
+          String(formData.get("ollamaModel") || "").trim() ||
+            DEFAULT_AI_MODELS.ollama,
+          "OLLAMA_MODEL"
+        ),
       };
 
       const geminiKeyInput = String(formData.get("geminiApiKey") || "").trim();
@@ -148,7 +186,7 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 const Account = () => {
-  const { user, aiSettings } = useLoaderData<typeof loader>();
+  const { user, aiSettings, canEditAISettings } = useLoaderData<typeof loader>();
   const actionData = useActionData<{
     ok?: boolean;
     section?: "profile" | "password" | "ai";
@@ -158,6 +196,17 @@ const Account = () => {
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
   const [selectedProvider, setSelectedProvider] = useState(aiSettings.provider);
+  const passwordFormRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    setSelectedProvider(aiSettings.provider);
+  }, [aiSettings.provider]);
+
+  useEffect(() => {
+    if (actionData?.ok && actionData.section === "password") {
+      passwordFormRef.current?.reset();
+    }
+  }, [actionData]);
 
   return (
     <main className="bg-[url('/images/bg-main.svg')] bg-cover bg-top">
@@ -200,6 +249,13 @@ const Account = () => {
               {actionData?.section === "ai" && actionData.ok && (
                 <div className="rounded-xl bg-badge-green text-badge-green-text px-4 py-2.5 text-xs sm:text-sm font-medium">
                   {actionData.message}
+                </div>
+              )}
+
+              {!canEditAISettings && (
+                <div className="rounded-xl bg-badge-yellow text-badge-yellow-text px-4 py-2.5 text-xs sm:text-sm font-medium">
+                  Editing server .env keys is disabled in hosted production mode unless{" "}
+                  <code>RESUMIND_ALLOW_ENV_UI=true</code> is enabled.
                 </div>
               )}
 
@@ -390,7 +446,7 @@ const Account = () => {
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="submit"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || !canEditAISettings}
                     className="primary-button !w-fit px-6 py-2.5 text-sm font-semibold disabled:opacity-60"
                   >
                     Save AI Settings to .env
@@ -494,7 +550,7 @@ const Account = () => {
                 </div>
               )}
 
-              <Form method="post">
+              <Form method="post" ref={passwordFormRef}>
                 <input type="hidden" name="intent" value="change-password" />
                 <div className="form-div">
                   <label htmlFor="current-password">Current Password</label>

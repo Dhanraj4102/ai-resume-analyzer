@@ -49,31 +49,28 @@ const ResumeCard = ({
   }, [imagePath, userId]);
 
   const handleRequestDelete = (e: MouseEvent<HTMLButtonElement>) => {
-    e.preventDefault();
     e.stopPropagation();
     setConfirmingDelete(true);
   };
 
   const handleConfirmDelete = (e: MouseEvent<HTMLButtonElement>) => {
-    e.preventDefault();
     e.stopPropagation();
     onDelete?.(id);
   };
 
   const handleCancelDelete = (e: MouseEvent<HTMLButtonElement>) => {
-    e.preventDefault();
     e.stopPropagation();
     setConfirmingDelete(false);
   };
 
   return (
-    <Link
-      to={`/resume/${id}`}
-      prefetch="intent"
-      className="resume-card group relative animate-in fade-in duration-300"
-    >
+    <article className="resume-card group relative animate-in fade-in duration-300">
       <div className="resume-card-header">
-        <div className="flex flex-col gap-1 min-w-0 text-left">
+        <Link
+          to={`/resume/${id}`}
+          prefetch="intent"
+          className="flex flex-col gap-1 min-w-0 text-left after:absolute after:inset-0 after:rounded-[20px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#606beb] rounded-lg"
+        >
           {companyName && (
             <h2 className="!text-lg sm:!text-xl !text-black font-bold break-words line-clamp-1">
               {companyName}
@@ -94,9 +91,9 @@ const ResumeCard = ({
               {new Date(createdAt).toLocaleDateString()}
             </span>
           )}
-        </div>
+        </Link>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="relative z-10 flex items-center gap-1.5 shrink-0">
           {!confirmingDelete && (
             <ScoreCircle score={feedback?.overallScore || 0} />
           )}
@@ -162,7 +159,7 @@ const ResumeCard = ({
           )}
         </div>
       )}
-    </Link>
+    </article>
   );
 };
 

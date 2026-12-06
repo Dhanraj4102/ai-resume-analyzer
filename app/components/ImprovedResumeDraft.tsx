@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { extractErrorMessage } from "~/lib/utils";
 
 interface ImprovedResumeDraftProps {
@@ -171,6 +171,17 @@ const ImprovedResumeDraft = ({
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const printTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      if (printTimerRef.current) clearTimeout(printTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setMarkdownText(draft?.markdown || "");
@@ -205,7 +216,8 @@ const ImprovedResumeDraft = ({
     try {
       await onSaveDraft(markdownText);
       setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 2000);
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => setSavedNotice(false), 2000);
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -233,7 +245,8 @@ const ImprovedResumeDraft = ({
     try {
       await navigator.clipboard.writeText(markdownText);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       setError("Failed to copy Markdown to clipboard.");
     }
@@ -260,7 +273,8 @@ const ImprovedResumeDraft = ({
   const handlePrintPdf = () => {
     if (mode !== "preview") {
       setMode("preview");
-      setTimeout(() => window.print(), 100);
+      if (printTimerRef.current) clearTimeout(printTimerRef.current);
+      printTimerRef.current = setTimeout(() => window.print(), 100);
       return;
     }
     window.print();

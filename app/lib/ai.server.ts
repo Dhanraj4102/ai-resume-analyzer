@@ -1,5 +1,6 @@
-import { ensureEnvLoaded } from "~/lib/env.server";
+import { ensureEnvLoaded, validateOllamaBaseUrl } from "~/lib/env.server";
 import { parseAIJsonResponse } from "~/lib/utils";
+import { DEFAULT_AI_MODELS } from "../../constants";
 
 export type AIProviderName = "gemini" | "groq" | "ollama";
 
@@ -18,11 +19,7 @@ interface ProviderConfig {
     baseUrl?: string;
 }
 
-const DEFAULT_MODELS: Record<AIProviderName, string> = {
-    gemini: "gemini-2.5-flash",
-    groq: "llama-3.3-70b-versatile",
-    ollama: "qwen2.5:7b",
-};
+const DEFAULT_MODELS: Record<AIProviderName, string> = DEFAULT_AI_MODELS;
 
 const AI_REQUEST_TIMEOUT_MS = 60_000;
 
@@ -70,9 +67,8 @@ function buildConfig(provider: AIProviderName): ProviderConfig {
     return {
         provider: "ollama",
         model: process.env.OLLAMA_MODEL?.trim() || DEFAULT_MODELS.ollama,
-        baseUrl: (process.env.OLLAMA_BASE_URL?.trim() || "http://localhost:11434").replace(
-            /\/+$/,
-            ""
+        baseUrl: validateOllamaBaseUrl(
+            process.env.OLLAMA_BASE_URL?.trim() || "http://localhost:11434"
         ),
     };
 }
@@ -172,7 +168,9 @@ async function callGemini(
     });
 
     const payload = (await response.json().catch(() => null)) as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[];
+        candidates?: {
+            content?: { parts?: { text?: string; thought?: boolean }[] };
+        }[];
         error?: { message?: string };
     } | null;
 
@@ -183,7 +181,13 @@ async function callGemini(
         );
     }
 
-    const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const parts = payload?.candidates?.[0]?.content?.parts || [];
+    const text =
+        parts
+            .filter((part) => !part.thought && typeof part.text === "string")
+            .map((part) => part.text)
+            .join("") || parts.find((part) => typeof part.text === "string")?.text;
+
     if (!text) {
         throw new Error("Gemini returned an empty response.");
     }
@@ -297,14 +301,17 @@ async function invokeProvider(
     return callOllama(prompt, config.model, config.baseUrl!);
 }
 
-export async function generateAIJson<T>(prompt: string): Promise<T> {
+export async function generateAIJson<T>(
+    prompt: string,
+    validator?: (raw: unknown) => T
+): Promise<T> {
     const status = getAIProviderStatus();
     if (!status.configured) {
         throw new Error(status.message || "AI provider is not configured.");
     }
 
     const chain = resolveProviderChain();
-    let lastError: Error | null = null;
+    const errors: { provider: AIProviderName; error: Error }[] = [];
 
     for (let i = 0; i < chain.length; i++) {
         const config = chain[i];
@@ -313,27 +320,44 @@ export async function generateAIJson<T>(prompt: string): Promise<T> {
         }
         try {
             const rawText = await invokeProvider(config, prompt);
+            let parsed: unknown;
             try {
-                return parseAIJsonResponse<T>(rawText);
+                parsed = parseAIJsonResponse<unknown>(rawText);
             } catch {
                 throw new Error(
                     `AI (${config.provider}) returned invalid JSON. Please try again.`
                 );
             }
+            return validator ? validator(parsed) : (parsed as T);
         } catch (err) {
-            lastError =
+            const providerError =
                 err instanceof Error
                     ? err
                     : new Error(`AI provider ${config.provider} failed.`);
+            errors.push({ provider: config.provider, error: providerError });
             if (i < chain.length - 1) {
                 console.warn(
-                    `[AI Fallback] ${config.provider} failed (${lastError.message}); trying ${chain[i + 1].provider}...`
+                    `[AI Fallback] ${config.provider} failed (${providerError.message}); trying ${chain[i + 1].provider}...`
                 );
             }
         }
     }
 
-    throw lastError || new Error("All configured AI providers failed.");
+    if (errors.length === 1) {
+        throw errors[0].error;
+    }
+
+    if (errors.length > 1) {
+        const [primary, ...fallbacks] = errors;
+        const fallbackSummary = fallbacks
+            .map((entry) => `${entry.provider}: ${entry.error.message}`)
+            .join("; ");
+        throw new Error(
+            `${primary.provider} failed: ${primary.error.message} (Fallback ${fallbackSummary})`
+        );
+    }
+
+    throw new Error("All configured AI providers failed.");
 }
 
 export async function testAIProviderConnection(): Promise<{

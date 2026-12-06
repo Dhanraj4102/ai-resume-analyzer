@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { extractErrorMessage } from "~/lib/utils";
 
 interface SolutionBoxProps {
@@ -26,13 +26,23 @@ const SolutionBox = ({
   const [userContext, setUserContext] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appliedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      if (appliedTimerRef.current) clearTimeout(appliedTimerRef.current);
+    };
+  }, []);
 
   const handleCopy = async () => {
     if (!solution) return;
     try {
       await navigator.clipboard.writeText(solution);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       setError("Failed to copy to clipboard.");
     }
@@ -45,7 +55,8 @@ const SolutionBox = ({
     try {
       await onApplyToDraft(solution, originalSnippet);
       setApplied(true);
-      setTimeout(() => setApplied(false), 2500);
+      if (appliedTimerRef.current) clearTimeout(appliedTimerRef.current);
+      appliedTimerRef.current = setTimeout(() => setApplied(false), 2500);
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {

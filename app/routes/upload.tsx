@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useLoaderData, useNavigate } from "react-router";
 import type { Route } from "./+types/upload";
 import Navbar from "~/components/Navbar";
@@ -50,6 +50,14 @@ const Upload = () => {
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(
     null
   );
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let isActive = true;
@@ -103,11 +111,23 @@ const Upload = () => {
     setErrorText(null);
 
     try {
+      if (file.size === 0) {
+        throw new Error("The selected PDF file is empty.");
+      }
+      if (
+        file.type &&
+        file.type !== "application/pdf" &&
+        !file.name.toLowerCase().endsWith(".pdf")
+      ) {
+        throw new Error("Please select a valid PDF file.");
+      }
+
       setStatusText("Reading PDF & creating compressed preview...");
       const pdfResult = await processPdfForUpload(file);
       if (pdfResult.imageUrl) {
         URL.revokeObjectURL(pdfResult.imageUrl);
       }
+      if (!isMountedRef.current) return;
 
       const uuid = generateUUID();
       const imageExt =
@@ -121,6 +141,7 @@ const Upload = () => {
         saveFileBlob(resumePath, file, user.id),
         saveFileBlob(imagePath, pdfResult.imageFile, user.id),
       ]);
+      if (!isMountedRef.current) return;
 
       setActiveStep(2);
       setStatusText(
@@ -132,6 +153,7 @@ const Upload = () => {
         jobTitle,
         jobDescription,
       });
+      if (!isMountedRef.current) return;
 
       setActiveStep(3);
       const data: Resume = {
@@ -148,10 +170,12 @@ const Upload = () => {
       };
 
       await saveResumeRecord(data);
+      if (!isMountedRef.current) return;
 
       setStatusText("Analysis complete, opening review...");
       navigate(`/resume/${uuid}`);
     } catch (err) {
+      if (!isMountedRef.current) return;
       setErrorText(extractErrorMessage(err));
       setStatusText("");
       setIsProcessing(false);

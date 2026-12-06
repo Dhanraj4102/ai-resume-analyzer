@@ -3,54 +3,36 @@ import { generateAIJson, getAIProviderStatus } from "~/lib/ai.server";
 import { getSessionUser } from "~/lib/auth.server";
 import { extractErrorMessage } from "~/lib/utils";
 import {
+    normalizeFeedback,
+    normalizeImprovedDraft,
+    normalizeSolution,
+    PayloadValidationError,
+    validateAIRequestBody,
+} from "~/lib/validation";
+import {
     prepareImprovedResumeInstructions,
     prepareInstructions,
     prepareSolutionInstructions,
 } from "../../constants";
 
-type AIRequestPayload =
-    | {
-          task: "feedback";
-          resumeText: string;
-          jobTitle?: string;
-          jobDescription?: string;
-      }
-    | {
-          task: "solution";
-          resumeText: string;
-          category: string;
-          tip: string;
-          explanation?: string;
-          originalSnippet?: string;
-          jobTitle?: string;
-          jobDescription?: string;
-          userContext?: string;
-      }
-    | {
-          task: "draft";
-          resumeText: string;
-          jobTitle?: string;
-          jobDescription?: string;
-          feedback: Feedback;
-          userNotes?: string;
-      };
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
 export async function loader({ request }: Route.LoaderArgs) {
     const user = await getSessionUser(request);
     if (!user) {
         return Response.json(
             { configured: false, error: "Unauthorized" },
-            { status: 401 }
+            { status: 401, headers: NO_STORE_HEADERS }
         );
     }
-    return Response.json(getAIProviderStatus());
+    return Response.json(getAIProviderStatus(), { headers: NO_STORE_HEADERS });
 }
 
 export async function action({ request }: Route.ActionArgs) {
     if (request.method !== "POST") {
         return Response.json(
             { ok: false, error: "Method not allowed" },
-            { status: 405 }
+            { status: 405, headers: NO_STORE_HEADERS }
         );
     }
 
@@ -58,26 +40,19 @@ export async function action({ request }: Route.ActionArgs) {
     if (!user) {
         return Response.json(
             { ok: false, error: "Please sign in to use AI analysis." },
-            { status: 401 }
+            { status: 401, headers: NO_STORE_HEADERS }
         );
     }
 
     try {
-        const body = (await request.json()) as Partial<AIRequestPayload>;
-
-        if (!body || typeof body !== "object" || !body.task) {
-            return Response.json(
-                { ok: false, error: "Invalid request payload." },
-                { status: 400 }
-            );
+        let rawBody: unknown;
+        try {
+            rawBody = await request.json();
+        } catch {
+            throw new PayloadValidationError("Invalid JSON request body.");
         }
 
-        if (!body.resumeText || typeof body.resumeText !== "string") {
-            return Response.json(
-                { ok: false, error: "Extracted resume text is required." },
-                { status: 400 }
-            );
-        }
+        const body = validateAIRequestBody(rawBody);
 
         if (body.task === "feedback") {
             const prompt = prepareInstructions({
@@ -85,17 +60,11 @@ export async function action({ request }: Route.ActionArgs) {
                 jobTitle: body.jobTitle || "",
                 jobDescription: body.jobDescription || "",
             });
-            const data = await generateAIJson<Feedback>(prompt);
-            return Response.json({ ok: true, data });
+            const data = await generateAIJson<Feedback>(prompt, normalizeFeedback);
+            return Response.json({ ok: true, data }, { headers: NO_STORE_HEADERS });
         }
 
         if (body.task === "solution") {
-            if (!body.category || !body.tip) {
-                return Response.json(
-                    { ok: false, error: "Category and tip are required." },
-                    { status: 400 }
-                );
-            }
             const prompt = prepareSolutionInstructions({
                 resumeText: body.resumeText,
                 category: body.category,
@@ -106,45 +75,30 @@ export async function action({ request }: Route.ActionArgs) {
                 jobDescription: body.jobDescription,
                 userContext: body.userContext,
             });
-            const data = await generateAIJson<GeneratedSolution>(prompt);
-            if (!data.solution) {
-                throw new Error("AI response did not include a solution.");
-            }
-            return Response.json({ ok: true, data });
+            const data = await generateAIJson<GeneratedSolution>(
+                prompt,
+                normalizeSolution
+            );
+            return Response.json({ ok: true, data }, { headers: NO_STORE_HEADERS });
         }
 
-        if (body.task === "draft") {
-            if (!body.feedback) {
-                return Response.json(
-                    { ok: false, error: "Feedback context is required." },
-                    { status: 400 }
-                );
-            }
-            const prompt = prepareImprovedResumeInstructions({
-                resumeText: body.resumeText,
-                jobTitle: body.jobTitle,
-                jobDescription: body.jobDescription,
-                feedback: body.feedback,
-                userNotes: body.userNotes,
-            });
-            const data = await generateAIJson<{
-                markdown: string;
-                changesSummary?: string[];
-            }>(prompt);
-            if (!data.markdown) {
-                throw new Error("AI response did not include the rewritten resume.");
-            }
-            return Response.json({ ok: true, data });
-        }
-
-        return Response.json(
-            { ok: false, error: "Unsupported AI task." },
-            { status: 400 }
-        );
+        const prompt = prepareImprovedResumeInstructions({
+            resumeText: body.resumeText,
+            jobTitle: body.jobTitle,
+            jobDescription: body.jobDescription,
+            feedback: body.feedback,
+            userNotes: body.userNotes,
+        });
+        const data = await generateAIJson<{
+            markdown: string;
+            changesSummary: string[];
+        }>(prompt, normalizeImprovedDraft);
+        return Response.json({ ok: true, data }, { headers: NO_STORE_HEADERS });
     } catch (err) {
+        const status = err instanceof PayloadValidationError ? err.status : 500;
         return Response.json(
             { ok: false, error: extractErrorMessage(err) },
-            { status: 500 }
+            { status, headers: NO_STORE_HEADERS }
         );
     }
 }

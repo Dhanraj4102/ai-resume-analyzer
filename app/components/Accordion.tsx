@@ -120,10 +120,13 @@ export const AccordionHeader: FC<AccordionHeaderProps> = ({
     return (
         <button
             type="button"
+            id={`accordion-header-${itemId}`}
+            aria-expanded={isActive}
+            aria-controls={`accordion-content-${itemId}`}
             onClick={handleClick}
             className={`
         w-full px-4 py-3 text-left
-        focus:outline-none
+        focus:outline-none focus-visible:ring-2 focus-visible:ring-[#606beb] rounded-xl
         transition-colors duration-200 flex items-center justify-between cursor-pointer
         ${className}
       `}
@@ -153,9 +156,13 @@ export const AccordionContent: FC<AccordionContentProps> = ({
 
     return (
         <div
+            id={`accordion-content-${itemId}`}
+            role="region"
+            aria-labelledby={`accordion-header-${itemId}`}
+            hidden={!isActive}
             className={`
         overflow-hidden transition-all duration-300 ease-in-out
-        ${isActive ? "max-h-fit opacity-100" : "max-h-0 opacity-0"}
+        ${isActive ? "opacity-100" : "opacity-0"}
         ${className}
       `}
         >

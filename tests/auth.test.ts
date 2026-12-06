@@ -42,8 +42,27 @@ describe("auth.server", () => {
       "/resume/123?tab=draft"
     );
     expect(getSafeRedirectPath("//evil.com")).toBe("/");
+    expect(getSafeRedirectPath("/\\evil.com")).toBe("/");
     expect(getSafeRedirectPath("https://evil.com")).toBe("/");
     expect(getSafeRedirectPath(null)).toBe("/");
+  });
+
+  it("ignores malformed cookies without throwing", async () => {
+    const user = await getSessionUser(makeRequest("bad=%E0%A4%A; foo=bar"));
+    expect(user).toBeNull();
+  });
+
+  it("enforces input length bounds on registration", async () => {
+    await expect(
+      registerUser(
+        {
+          name: "Valid Name",
+          email: "longpass@example.com",
+          password: "a".repeat(200),
+        },
+        makeRequest()
+      )
+    ).rejects.toThrowError(AuthValidationError);
   });
 
   it("registers, validates session cookies, updates profile, changes password, and logs out", async () => {
@@ -118,6 +137,9 @@ describe("auth.server", () => {
       currentPassword: "password123",
       newPassword: "newpassword456",
     });
+
+    // Previous session cookie is invalidated after password change
+    expect(await getSessionUser(makeRequest(cookiePair(updated.cookie)))).toBeNull();
 
     await expect(
       loginUser({ email: "jane@example.com", password: "password123" }, req)

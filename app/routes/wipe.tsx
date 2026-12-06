@@ -47,6 +47,8 @@ const WipeApp = () => {
       ]);
       setFiles(items);
       setResumeCount(resumes.length);
+    } catch (err) {
+      setNotice({ type: "error", text: extractErrorMessage(err) });
     } finally {
       setIsLoading(false);
     }

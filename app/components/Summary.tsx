@@ -1,11 +1,14 @@
 import ScoreGauge from "~/components/ScoreGauge";
 import ScoreBadge from "~/components/ScoreBadge";
+import { clampScore, getScoreTier } from "~/lib/validation";
 
 const Category = ({ title, score }: { title: string; score: number }) => {
+  const safeScore = clampScore(score);
+  const tier = getScoreTier(safeScore);
   const textColor =
-    score > 70
+    tier === "strong"
       ? "text-green-600"
-      : score > 49
+      : tier === "good"
         ? "text-yellow-600"
         : "text-red-600";
 
@@ -14,10 +17,10 @@ const Category = ({ title, score }: { title: string; score: number }) => {
       <div className="category">
         <div className="flex flex-row flex-wrap gap-2 items-center">
           <p className="text-lg sm:text-xl font-medium text-gray-800">{title}</p>
-          <ScoreBadge score={score} />
+          <ScoreBadge score={safeScore} />
         </div>
         <p className="text-lg sm:text-xl font-semibold text-gray-700 shrink-0">
-          <span className={textColor}>{score}</span>/100
+          <span className={textColor}>{safeScore}</span>/100
         </p>
       </div>
     </div>

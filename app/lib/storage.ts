@@ -1,3 +1,5 @@
+import { normalizeFeedback } from "~/lib/validation";
+
 const DB_NAME = "resumind-db";
 const DB_VERSION = 1;
 const RESUMES_STORE = "resumes";
@@ -24,6 +26,19 @@ export interface UserBackupPayload {
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+const resumeUpdateQueues = new Map<string, Promise<unknown>>();
+
+function enqueueResumeUpdate<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const prev = resumeUpdateQueues.get(id) ?? Promise.resolve();
+    const next = prev.then(task, task);
+    const cleanup = next.finally(() => {
+        if (resumeUpdateQueues.get(id) === cleanup) {
+            resumeUpdateQueues.delete(id);
+        }
+    });
+    resumeUpdateQueues.set(id, cleanup);
+    return next;
+}
 
 function openDatabase(): Promise<IDBDatabase> {
     if (typeof indexedDB === "undefined") {
@@ -109,7 +124,12 @@ async function blobToBase64(blob: Blob): Promise<string> {
 }
 
 function base64ToBlob(base64: string, type: string): Blob {
-    const binary = atob(base64);
+    let binary: string;
+    try {
+        binary = atob(base64);
+    } catch {
+        throw new Error("Backup contains invalid base64 file data.");
+    }
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
         bytes[i] = binary.charCodeAt(i);
@@ -122,6 +142,7 @@ export async function saveFileBlob(
     blob: Blob,
     userId?: string
 ): Promise<void> {
+    const db = await openDatabase();
     const record: StoredFileRecord = {
         path,
         userId,
@@ -130,7 +151,33 @@ export async function saveFileBlob(
         type: blob.type || "application/octet-stream",
         updatedAt: new Date().toISOString(),
     };
-    await runTransaction(FILES_STORE, "readwrite", (store) => store.put(record));
+
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(FILES_STORE, "readwrite");
+        const store = tx.objectStore(FILES_STORE);
+        const existingReq = store.get(path);
+
+        existingReq.onsuccess = () => {
+            const existing = existingReq.result as StoredFileRecord | undefined;
+            if (
+                existing &&
+                existing.userId &&
+                userId &&
+                existing.userId !== userId
+            ) {
+                tx.abort();
+                reject(new Error("Access denied for storage path."));
+                return;
+            }
+            store.put(record);
+        };
+        existingReq.onerror = () =>
+            reject(existingReq.error || new Error("Failed to check file record."));
+
+        tx.oncomplete = () => resolve();
+        tx.onerror = () =>
+            reject(tx.error || new Error("Failed to save file record."));
+    });
 }
 
 export async function getFileBlob(
@@ -143,7 +190,7 @@ export async function getFileBlob(
         (store) => store.get(path)
     );
     if (!record) return null;
-    if (userId && record.userId && record.userId !== userId) {
+    if (userId && record.userId !== userId) {
         return null;
     }
     return record.blob;
@@ -167,13 +214,88 @@ export async function listStoredFiles(
 }
 
 export async function saveResumeRecord(resume: Resume): Promise<void> {
+    const db = await openDatabase();
     const record: Resume = {
         ...resume,
         createdAt: resume.createdAt || new Date().toISOString(),
     };
-    await runTransaction(RESUMES_STORE, "readwrite", (store) =>
-        store.put(record)
-    );
+
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(RESUMES_STORE, "readwrite");
+        const store = tx.objectStore(RESUMES_STORE);
+        const existingReq = store.get(record.id);
+
+        existingReq.onsuccess = () => {
+            const existing = existingReq.result as Resume | undefined;
+            if (
+                existing &&
+                existing.userId &&
+                record.userId &&
+                existing.userId !== record.userId
+            ) {
+                tx.abort();
+                reject(new Error("Access denied for resume record."));
+                return;
+            }
+            store.put(record);
+        };
+        existingReq.onerror = () =>
+            reject(
+                existingReq.error || new Error("Failed to check resume record.")
+            );
+
+        tx.oncomplete = () => resolve();
+        tx.onerror = () =>
+            reject(tx.error || new Error("Failed to save resume record."));
+    });
+}
+
+export async function updateResumeRecord(
+    id: string,
+    userId: string,
+    updater: (current: Resume) => Resume
+): Promise<Resume> {
+    return enqueueResumeUpdate(id, async () => {
+        const db = await openDatabase();
+        return new Promise<Resume>((resolve, reject) => {
+            const tx = db.transaction(RESUMES_STORE, "readwrite");
+            const store = tx.objectStore(RESUMES_STORE);
+            const getReq = store.get(id);
+            let nextRecord: Resume | null = null;
+
+            getReq.onsuccess = () => {
+                const existing = getReq.result as Resume | undefined;
+                if (!existing || existing.userId !== userId) {
+                    tx.abort();
+                    reject(new Error("Resume record not found."));
+                    return;
+                }
+                const updated = updater(existing);
+                nextRecord = {
+                    ...updated,
+                    id,
+                    userId,
+                    createdAt:
+                        updated.createdAt ||
+                        existing.createdAt ||
+                        new Date().toISOString(),
+                };
+                store.put(nextRecord);
+            };
+            getReq.onerror = () =>
+                reject(getReq.error || new Error("Failed to read resume record."));
+
+            tx.oncomplete = () => {
+                if (nextRecord) {
+                    resolve(nextRecord);
+                } else {
+                    reject(new Error("Resume update did not complete."));
+                }
+            };
+            tx.onerror = () =>
+                reject(tx.error || new Error("Failed to update resume record."));
+        });
+    });
 }
 
 export async function getResumeRecord(
@@ -284,34 +406,90 @@ export async function importUserBackup(
     const db = await openDatabase();
     const now = new Date().toISOString();
 
-    const preparedFiles: StoredFileRecord[] = payload.files
-        .filter(
-            (f) =>
-                f &&
-                typeof f.path === "string" &&
-                typeof f.base64 === "string"
-        )
-        .map((f) => {
-            const blob = base64ToBlob(
-                f.base64,
-                typeof f.type === "string" ? f.type : "application/octet-stream"
-            );
-            return {
-                path: f.path,
-                userId,
-                blob,
-                size: blob.size,
-                type: blob.type,
-                updatedAt: now,
-            };
-        });
+    const [existingResumes, existingFiles] = await Promise.all([
+        runTransaction<Resume[]>(RESUMES_STORE, "readonly", (s) => s.getAll()),
+        runTransaction<StoredFileRecord[]>(FILES_STORE, "readonly", (s) =>
+            s.getAll()
+        ),
+    ]);
 
-    const preparedResumes: Resume[] = payload.resumes
-        .filter((r) => r && typeof r.id === "string" && r.feedback)
-        .map((r) => ({
+    const otherUserResumeIds = new Set(
+        (existingResumes || [])
+            .filter((r) => r.userId && r.userId !== userId)
+            .map((r) => r.id)
+    );
+    const otherUserFilePaths = new Set(
+        (existingFiles || [])
+            .filter((f) => f.userId && f.userId !== userId)
+            .map((f) => f.path)
+    );
+
+    const remappedPaths = new Map<string, string>();
+    const resolveSafePath = (originalPath: string): string => {
+        if (!originalPath) return originalPath;
+        const mapped = remappedPaths.get(originalPath);
+        if (mapped) return mapped;
+        if (!otherUserFilePaths.has(originalPath)) return originalPath;
+
+        const extMatch = originalPath.match(/(\.[a-zA-Z0-9]+)$/);
+        const ext = extMatch ? extMatch[1] : "";
+        const nextPath = `local://imported/${userId}/${crypto.randomUUID()}${ext}`;
+        remappedPaths.set(originalPath, nextPath);
+        return nextPath;
+    };
+
+    const preparedResumes: Resume[] = [];
+    for (const r of payload.resumes) {
+        if (!r || typeof r.id !== "string" || !r.feedback) continue;
+        let normalizedFeedback: Feedback;
+        try {
+            normalizedFeedback = normalizeFeedback(r.feedback);
+        } catch {
+            continue;
+        }
+
+        const safeId = otherUserResumeIds.has(r.id)
+            ? crypto.randomUUID()
+            : r.id;
+
+        preparedResumes.push({
             ...r,
+            id: safeId,
             userId,
-        }));
+            resumePath: resolveSafePath(r.resumePath || ""),
+            imagePath: resolveSafePath(r.imagePath || ""),
+            feedback: normalizedFeedback,
+        });
+    }
+
+    const preparedFiles: StoredFileRecord[] = [];
+    for (const f of payload.files) {
+        if (!f || typeof f.path !== "string" || typeof f.base64 !== "string") {
+            continue;
+        }
+        const blob = base64ToBlob(
+            f.base64,
+            typeof f.type === "string" ? f.type : "application/octet-stream"
+        );
+        preparedFiles.push({
+            path: resolveSafePath(f.path),
+            userId,
+            blob,
+            size: blob.size,
+            type: blob.type,
+            updatedAt: now,
+        });
+    }
+
+    if (
+        payload.resumes.length > 0 &&
+        preparedResumes.length === 0 &&
+        preparedFiles.length === 0
+    ) {
+        throw new Error(
+            "Backup file did not contain any valid resume records."
+        );
+    }
 
     await new Promise<void>((resolve, reject) => {
         const tx = db.transaction([RESUMES_STORE, FILES_STORE], "readwrite");

@@ -1,5 +1,5 @@
 import { Form, Link, useLoaderData, useParams } from "react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Route } from "./+types/resume";
 import Details from "~/components/Details";
 import Summary from "~/components/Summary";
@@ -7,8 +7,13 @@ import ATS from "~/components/ATS";
 import ImprovedResumeDraft from "~/components/ImprovedResumeDraft";
 import { requireSessionUser } from "~/lib/auth.server";
 import { extractTextFromPdf } from "~/lib/pdf2img";
-import { getFileBlob, getResumeRecord, saveResumeRecord } from "~/lib/storage";
+import {
+  getFileBlob,
+  getResumeRecord,
+  updateResumeRecord,
+} from "~/lib/storage";
 import { callAIService } from "~/lib/aiClient";
+import { normalizeFeedback } from "~/lib/validation";
 
 export const meta = () => [
   { title: "Resumind | Review" },
@@ -37,6 +42,26 @@ const Resume = () => {
   const [activeTab, setActiveTab] = useState<"review" | "draft">("review");
   const [queuedNotes, setQueuedNotes] = useState("");
   const [applyNotice, setApplyNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showTimedApplyNotice = (message: string) => {
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+    }
+    setApplyNotice(message);
+    noticeTimerRef.current = setTimeout(() => {
+      setApplyNotice(null);
+      noticeTimerRef.current = null;
+    }, 3500);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) {
+        clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!id) return;
@@ -55,7 +80,10 @@ const Resume = () => {
           return;
         }
 
-        if (!data.feedback || typeof data.feedback !== "object") {
+        let normalizedFeedback: Feedback;
+        try {
+          normalizedFeedback = normalizeFeedback(data.feedback);
+        } catch {
           if (isActive) {
             setLoadError("Resume analysis data is incomplete or corrupted.");
           }
@@ -63,7 +91,10 @@ const Resume = () => {
         }
 
         if (isActive) {
-          setResumeData(data);
+          setResumeData({
+            ...data,
+            feedback: normalizedFeedback,
+          });
         }
 
         const [resumeBlob, imageBlob] = await Promise.all([
@@ -99,6 +130,15 @@ const Resume = () => {
     };
   }, [id, user.id]);
 
+  const mutateResume = async (
+    resumeId: string,
+    updater: (current: Resume) => Resume
+  ): Promise<Resume> => {
+    const updated = await updateResumeRecord(resumeId, user.id, updater);
+    setResumeData(updated);
+    return updated;
+  };
+
   const ensureResumeText = async (current: Resume): Promise<string> => {
     if (current.resumeText) return current.resumeText;
     const pdfBlob = await getFileBlob(current.resumePath, user.id);
@@ -106,17 +146,11 @@ const Resume = () => {
       throw new Error("Resume text and PDF file are unavailable.");
     }
     const extracted = await extractTextFromPdf(pdfBlob);
-    await persistUpdatedResume({ ...current, resumeText: extracted });
+    await mutateResume(current.id, (latest) => ({
+      ...latest,
+      resumeText: extracted,
+    }));
     return extracted;
-  };
-
-  const persistUpdatedResume = async (updatedResume: Resume) => {
-    const scoped: Resume = {
-      ...updatedResume,
-      userId: updatedResume.userId || user.id,
-    };
-    setResumeData(scoped);
-    await saveResumeRecord(scoped);
   };
 
   const handleGenerateATSSolution = async (
@@ -127,6 +161,7 @@ const Resume = () => {
     const targetTip = resumeData.feedback.ATS.tips[tipIndex];
     if (!targetTip) return;
 
+    const resumeId = resumeData.id;
     const resumeText = await ensureResumeText(resumeData);
     const generated = await callAIService<GeneratedSolution>({
       task: "solution",
@@ -138,27 +173,28 @@ const Resume = () => {
       userContext,
     });
 
-    const updatedTips = resumeData.feedback.ATS.tips.map((item, idx) =>
-      idx === tipIndex
-        ? {
-            ...item,
-            solution: generated.solution,
-            missingKeywords:
-              generated.missingKeywords ?? item.missingKeywords,
-          }
-        : item
-    );
-
-    await persistUpdatedResume({
-      ...resumeData,
-      resumeText,
-      feedback: {
-        ...resumeData.feedback,
-        ATS: {
-          ...resumeData.feedback.ATS,
-          tips: updatedTips,
+    await mutateResume(resumeId, (latest) => {
+      const updatedTips = latest.feedback.ATS.tips.map((item, idx) =>
+        idx === tipIndex
+          ? {
+              ...item,
+              solution: generated.solution,
+              missingKeywords:
+                generated.missingKeywords ?? item.missingKeywords,
+            }
+          : item
+      );
+      return {
+        ...latest,
+        resumeText,
+        feedback: {
+          ...latest.feedback,
+          ATS: {
+            ...latest.feedback.ATS,
+            tips: updatedTips,
+          },
         },
-      },
+      };
     });
   };
 
@@ -172,6 +208,7 @@ const Resume = () => {
     const targetTip = targetCategory.tips[tipIndex];
     if (!targetTip) return;
 
+    const resumeId = resumeData.id;
     const resumeText = await ensureResumeText(resumeData);
     const generated = await callAIService<GeneratedSolution>({
       task: "solution",
@@ -185,27 +222,29 @@ const Resume = () => {
       userContext,
     });
 
-    const updatedTips = targetCategory.tips.map((item, idx) =>
-      idx === tipIndex
-        ? {
-            ...item,
-            originalSnippet:
-              generated.originalSnippet ?? item.originalSnippet,
-            solution: generated.solution,
-          }
-        : item
-    );
-
-    await persistUpdatedResume({
-      ...resumeData,
-      resumeText,
-      feedback: {
-        ...resumeData.feedback,
-        [category]: {
-          ...targetCategory,
-          tips: updatedTips,
+    await mutateResume(resumeId, (latest) => {
+      const latestCategory = latest.feedback[category];
+      const updatedTips = latestCategory.tips.map((item, idx) =>
+        idx === tipIndex
+          ? {
+              ...item,
+              originalSnippet:
+                generated.originalSnippet ?? item.originalSnippet,
+              solution: generated.solution,
+            }
+          : item
+      );
+      return {
+        ...latest,
+        resumeText,
+        feedback: {
+          ...latest.feedback,
+          [category]: {
+            ...latestCategory,
+            tips: updatedTips,
+          },
         },
-      },
+      };
     });
   };
 
@@ -216,55 +255,57 @@ const Resume = () => {
     if (!resumeData) return;
 
     if (resumeData.improvedDraft) {
-      let updatedMarkdown = resumeData.improvedDraft.markdown;
-      const cleanSnippet = originalSnippet?.trim();
       let replaced = false;
+      await mutateResume(resumeData.id, (latest) => {
+        if (!latest.improvedDraft) return latest;
+        let updatedMarkdown = latest.improvedDraft.markdown;
+        const cleanSnippet = originalSnippet?.trim();
+        replaced = false;
 
-      if (cleanSnippet && cleanSnippet.length > 4) {
-        const idx = updatedMarkdown
-          .toLowerCase()
-          .indexOf(cleanSnippet.toLowerCase());
-        if (idx !== -1) {
-          updatedMarkdown =
-            updatedMarkdown.slice(0, idx) +
-            solution +
-            updatedMarkdown.slice(idx + cleanSnippet.length);
-          replaced = true;
+        if (cleanSnippet && cleanSnippet.length > 4) {
+          const idx = updatedMarkdown
+            .toLowerCase()
+            .indexOf(cleanSnippet.toLowerCase());
+          if (idx !== -1) {
+            updatedMarkdown =
+              updatedMarkdown.slice(0, idx) +
+              solution +
+              updatedMarkdown.slice(idx + cleanSnippet.length);
+            replaced = true;
+          }
         }
-      }
 
-      if (!replaced) {
-        const heading = "## Applied Improvements";
-        if (updatedMarkdown.includes(heading)) {
-          updatedMarkdown = `${updatedMarkdown.trimEnd()}\n- ${solution}\n`;
-        } else {
-          updatedMarkdown = `${updatedMarkdown.trimEnd()}\n\n${heading}\n- ${solution}\n`;
+        if (!replaced) {
+          const heading = "## Applied Improvements";
+          if (updatedMarkdown.includes(heading)) {
+            updatedMarkdown = `${updatedMarkdown.trimEnd()}\n- ${solution}\n`;
+          } else {
+            updatedMarkdown = `${updatedMarkdown.trimEnd()}\n\n${heading}\n- ${solution}\n`;
+          }
         }
-      }
 
-      await persistUpdatedResume({
-        ...resumeData,
-        improvedDraft: {
-          ...resumeData.improvedDraft,
-          markdown: updatedMarkdown,
-        },
+        return {
+          ...latest,
+          improvedDraft: {
+            ...latest.improvedDraft,
+            markdown: updatedMarkdown,
+          },
+        };
       });
-      setApplyNotice(
+      showTimedApplyNotice(
         replaced
           ? "Fix replaced the matching snippet in your Improved Draft."
           : "Fix added under Applied Improvements in your Improved Draft."
       );
-      setTimeout(() => setApplyNotice(null), 3500);
       return;
     }
 
     setQueuedNotes((prev) =>
       prev ? `${prev}\n- ${solution}` : `- ${solution}`
     );
-    setApplyNotice(
+    showTimedApplyNotice(
       "Fix queued for your Improved Draft — open the Improved Draft tab to generate."
     );
-    setTimeout(() => setApplyNotice(null), 3500);
   };
 
   const handleGenerateImprovedDraft = async (userNotes?: string) => {
@@ -272,6 +313,7 @@ const Resume = () => {
       throw new Error("Resume data is not loaded.");
     }
 
+    const resumeId = resumeData.id;
     const resumeText = await ensureResumeText(resumeData);
     const generated = await callAIService<{
       markdown: string;
@@ -285,32 +327,38 @@ const Resume = () => {
       userNotes,
     });
 
-    await persistUpdatedResume({
-      ...resumeData,
+    await mutateResume(resumeId, (latest) => ({
+      ...latest,
       resumeText,
       improvedDraft: {
         markdown: generated.markdown,
         changesSummary: generated.changesSummary || [],
         generatedAt: new Date().toISOString(),
       },
-    });
+    }));
+    setQueuedNotes("");
   };
 
   const handleSaveImprovedDraft = async (markdown: string) => {
     if (!resumeData || !resumeData.improvedDraft) return;
 
-    await persistUpdatedResume({
-      ...resumeData,
-      improvedDraft: {
-        ...resumeData.improvedDraft,
-        markdown,
-      },
-    });
+    await mutateResume(resumeData.id, (latest) =>
+      latest.improvedDraft
+        ? {
+            ...latest,
+            improvedDraft: {
+              ...latest.improvedDraft,
+              markdown,
+            },
+          }
+        : latest
+    );
   };
 
   const handleRescoreDraft = async (markdown: string) => {
     if (!resumeData || !resumeData.improvedDraft) return;
 
+    const resumeId = resumeData.id;
     const rescored = await callAIService<Feedback>({
       task: "feedback",
       resumeText: markdown,
@@ -328,14 +376,18 @@ const Resume = () => {
       scoredAt: new Date().toISOString(),
     };
 
-    await persistUpdatedResume({
-      ...resumeData,
-      improvedDraft: {
-        ...resumeData.improvedDraft,
-        markdown,
-        draftScore,
-      },
-    });
+    await mutateResume(resumeId, (latest) =>
+      latest.improvedDraft
+        ? {
+            ...latest,
+            improvedDraft: {
+              ...latest.improvedDraft,
+              markdown,
+              draftScore,
+            },
+          }
+        : latest
+    );
   };
 
   const feedback = resumeData?.feedback ?? null;

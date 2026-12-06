@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLoaderData } from "react-router";
 import { requireSessionUser } from "~/lib/auth.server";
 import { deleteResumeRecord, listResumeRecords } from "~/lib/storage";
+import { extractErrorMessage } from "~/lib/utils";
 
 export function meta({}: Route.MetaArgs) {
   return [
@@ -25,6 +26,7 @@ export default function Home() {
   const { user } = useLoaderData<typeof loader>();
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [loadingResumes, setLoadingResumes] = useState(true);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [scoreFilter, setScoreFilter] = useState<ScoreFilter>("all");
   const [sortBy, setSortBy] = useState<SortOption>("newest");
@@ -34,6 +36,7 @@ export default function Home() {
 
     const loadResumes = async () => {
       try {
+        setStorageError(null);
         const stored = await listResumeRecords(user.id);
         if (isActive) {
           setResumes(
@@ -41,6 +44,10 @@ export default function Home() {
               (r) => r && typeof r.feedback === "object" && r.feedback !== null
             )
           );
+        }
+      } catch (err) {
+        if (isActive) {
+          setStorageError(extractErrorMessage(err));
         }
       } finally {
         if (isActive) {
@@ -57,8 +64,13 @@ export default function Home() {
   }, [user.id]);
 
   const handleDeleteResume = async (id: string) => {
-    await deleteResumeRecord(id, user.id);
-    setResumes((prev) => prev.filter((item) => item.id !== id));
+    try {
+      setStorageError(null);
+      await deleteResumeRecord(id, user.id);
+      setResumes((prev) => prev.filter((item) => item.id !== id));
+    } catch (err) {
+      setStorageError(extractErrorMessage(err));
+    }
   };
 
   const filteredResumes = useMemo(() => {
@@ -208,7 +220,16 @@ export default function Home() {
           </>
         )}
 
-        {!loadingResumes && resumes.length === 0 && (
+        {storageError && (
+          <div
+            role="alert"
+            className="w-full max-w-2xl rounded-2xl bg-badge-red text-badge-red-text px-4 py-3 text-xs sm:text-sm font-medium text-center"
+          >
+            Failed to access local storage: {storageError}
+          </div>
+        )}
+
+        {!loadingResumes && !storageError && resumes.length === 0 && (
           <div className="w-full max-w-3xl flex flex-col items-center gap-6 mt-2">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full">
               <div className="gradient-border">

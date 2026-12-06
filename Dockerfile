@@ -15,8 +15,10 @@ WORKDIR /app
 RUN npm run build
 
 FROM node:20-alpine
+ENV NODE_ENV=production
 COPY ./package.json package-lock.json /app/
 COPY --from=production-dependencies-env /app/node_modules /app/node_modules
 COPY --from=build-env /app/build /app/build
 WORKDIR /app
+RUN mkdir -p /app/.data
 CMD ["npm", "run", "start"]

@@ -8,7 +8,7 @@ An AI-powered ATS resume analyzer, actionable solution generator, and full resum
 - **Per-User Local Storage & Backup (`IndexedDB`)**: Resumes, PDFs, compressed WebP previews, AI feedback, and drafts are stored privately per user in the browser ([storage.ts](app/lib/storage.ts)), with full JSON backup export/restore in [wipe.tsx](app/routes/wipe.tsx).
 - **Single-Pass Client PDF Processing**: Extracts text across all PDF pages and renders compressed WebP previews locally using `pdfjs-dist` ([pdf2img.ts](app/lib/pdf2img.ts)).
 - **Multi-Provider Free AI Backend with Automatic Fallback**: Server route `/api/ai` ([api.ai.ts](app/routes/api.ai.ts), [ai.server.ts](app/lib/ai.server.ts)) supports:
-  - **Google Gemini Free Tier** (`gemini-2.5-flash`)
+  - **Google Gemini Free Tier** (`gemini-3.5-flash-lite`)
   - **Groq Free Tier** (`llama-3.3-70b-versatile`)
   - **Local Ollama** (`qwen2.5:7b` — 100% free & offline)
 - **Interactive Fix & Rewrite Loop**: Apply individual AI solutions directly into your draft, compare against original resume text, re-score your edited draft (Before vs. After), and export as Markdown or print-ready PDF.
@@ -28,7 +28,7 @@ Copy `.env.example` to `.env` and set one (or more, for automatic fallback) of t
   ```env
   AI_PROVIDER=gemini
   GEMINI_API_KEY=your_key_here
-  GEMINI_MODEL=gemini-2.5-flash
+  GEMINI_MODEL=gemini-3.5-flash-lite
   ```
 - **Option B — Groq (Free Tier):**
   Get a free API key from [Groq Console](https://console.groq.com/keys):

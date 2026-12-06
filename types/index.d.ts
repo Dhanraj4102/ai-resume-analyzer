@@ -4,13 +4,6 @@ interface AuthUser {
     email: string;
 }
 
-interface Job {
-    title: string;
-    description: string;
-    location: string;
-    requiredSkills: string[];
-}
-
 type FeedbackCategoryKey = "toneAndStyle" | "content" | "structure" | "skills";
 
 interface ATSTip {

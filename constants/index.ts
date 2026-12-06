@@ -1,3 +1,9 @@
+export const DEFAULT_AI_MODELS = {
+    gemini: "gemini-3.5-flash-lite",
+    groq: "llama-3.3-70b-versatile",
+    ollama: "qwen2.5:7b",
+} as const;
+
 const MAX_RESUME_CHARS = 14000;
 const MAX_JOB_DESC_CHARS = 4000;
 

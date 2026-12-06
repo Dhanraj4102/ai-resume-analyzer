@@ -6,6 +6,8 @@ import {
   ensureEnvLoaded,
   getMaskedAISettings,
   updateEnvSettings,
+  validateModelName,
+  validateOllamaBaseUrl,
 } from "~/lib/env.server";
 
 let tempDir: string;
@@ -31,7 +33,7 @@ beforeAll(() => {
   envPath = path.join(tempDir, ".env");
   fs.writeFileSync(
     envPath,
-    "# Header comment\nAI_PROVIDER=gemini\nGEMINI_API_KEY=\nGEMINI_MODEL=gemini-2.5-flash\n",
+    "# Header comment\nAI_PROVIDER=gemini\nGEMINI_API_KEY=\nGEMINI_MODEL=gemini-3.5-flash-lite\n",
     "utf8"
   );
   process.env.RESUMIND_ENV_PATH = envPath;
@@ -71,5 +73,17 @@ describe("env.server", () => {
     expect(diskContent).toContain("# Header comment");
     expect(diskContent).toContain("AI_PROVIDER=groq");
     expect(diskContent).toContain("GROQ_API_KEY=gsk_test_987654");
+  });
+
+  it("validates Ollama URLs and model names safely", () => {
+    expect(validateOllamaBaseUrl("http://localhost:11434/")).toBe(
+      "http://localhost:11434"
+    );
+    expect(() => validateOllamaBaseUrl("file:///etc/passwd")).toThrow();
+    expect(() => validateOllamaBaseUrl("http://169.254.169.254/latest")).toThrow();
+    expect(() => validateOllamaBaseUrl("http://user:pass@localhost:11434")).toThrow();
+
+    expect(validateModelName("qwen2.5:7b", "OLLAMA_MODEL")).toBe("qwen2.5:7b");
+    expect(() => validateModelName("bad model\nKEY=1", "OLLAMA_MODEL")).toThrow();
   });
 });

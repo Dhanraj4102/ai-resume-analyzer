@@ -1,9 +1,3 @@
-export interface PdfConversionResult {
-    imageUrl: string;
-    file: File | null;
-    error?: string;
-}
-
 export interface PdfUploadResult {
     resumeText: string;
     imageFile: File;
@@ -154,39 +148,5 @@ export async function extractTextFromPdf(source: Blob | File): Promise<string> {
         return await extractTextFromDocument(pdf);
     } finally {
         await pdf.destroy();
-    }
-}
-
-export async function convertPdfToImage(
-    file: File
-): Promise<PdfConversionResult> {
-    try {
-        if (typeof window === "undefined") {
-            return {
-                imageUrl: "",
-                file: null,
-                error: "Cannot run on server",
-            };
-        }
-
-        const pdfjsLib = await getPdfJs();
-        const arrayBuffer = await file.arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-
-        try {
-            const preview = await renderFirstPagePreview(pdf);
-            return {
-                imageUrl: preview.imageUrl,
-                file: preview.file,
-            };
-        } finally {
-            await pdf.destroy();
-        }
-    } catch (err) {
-        return {
-            imageUrl: "",
-            file: null,
-            error: `Failed: ${err}`,
-        };
     }
 }

@@ -49,9 +49,6 @@ form {
 }
 
 @layer components {
-  .text-gradient {
-    @apply bg-clip-text text-transparent bg-gradient-to-r from-[#AB8C95] via-[#000000] to-[#8E97C5];
-  }
   .gradient-border {
     @apply bg-gradient-to-b from-light-blue-100 to-light-blue-200 p-3 sm:p-4 rounded-2xl;
   }
@@ -69,9 +66,6 @@ form {
   }
   .back-button {
     @apply flex flex-row items-center gap-2 border border-gray-200 bg-white hover:bg-gray-50 transition-colors rounded-xl px-3 py-2 shadow-sm text-gray-800;
-  }
-  .auth-button {
-    @apply primary-gradient rounded-full py-4 px-8 cursor-pointer w-[600px] max-md:w-full text-2xl sm:text-3xl font-semibold text-white;
   }
   .main-section {
     @apply flex flex-col items-center gap-6 sm:gap-8 pt-6 sm:pt-10 mx-4 sm:mx-8 lg:mx-15 pb-12;
@@ -131,10 +125,6 @@ form {
 
   .navbar {
     @apply flex flex-row justify-between items-center gap-3 bg-white/95 border border-white/80 shadow-sm rounded-full px-4 sm:px-8 py-3 w-[calc(100%-2rem)] sm:w-[calc(100%-4rem)] max-w-[1200px] mx-auto;
-  }
-
-  .score-badge {
-    @apply flex flex-row items-center justify-center py-1 px-2 gap-4 rounded-[96px];
   }
 
   .form-div {
