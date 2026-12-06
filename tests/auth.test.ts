@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   AuthValidationError,
   changeUserPassword,
@@ -153,5 +153,105 @@ describe("auth.server", () => {
 
     // Logout cookie expires immediately
     expect(createLogoutCookie(req)).toContain("Max-Age=0");
+  });
+
+  it("uses tmpdir fallback on serverless runtimes without crashing", async () => {
+    const prevDataDir = process.env.RESUMIND_DATA_DIR;
+    const prevVercel = process.env.VERCEL;
+    delete process.env.RESUMIND_DATA_DIR;
+    process.env.VERCEL = "1";
+
+    const tmpDataDir = path.join(os.tmpdir(), "resumind-data");
+    try {
+      const req = makeRequest();
+      const { user, cookie } = await registerUser(
+        {
+          name: "Serverless User",
+          email: `serverless-${Date.now()}@example.com`,
+          password: "password123",
+        },
+        req
+      );
+      const sessionUser = await getSessionUser(makeRequest(cookiePair(cookie)));
+      expect(sessionUser).toEqual(user);
+    } finally {
+      if (prevDataDir !== undefined) process.env.RESUMIND_DATA_DIR = prevDataDir;
+      else delete process.env.RESUMIND_DATA_DIR;
+      if (prevVercel !== undefined) process.env.VERCEL = prevVercel;
+      else delete process.env.VERCEL;
+      fs.rmSync(tmpDataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports Upstash/Vercel KV REST storage for serverless persistence", async () => {
+    const kvStore = new Map<string, string>();
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const args = JSON.parse(String(init?.body || "[]")) as string[];
+      const [cmd, key, value, flag] = args;
+      if (cmd === "GET") {
+        return new Response(
+          JSON.stringify({ result: kvStore.get(key) ?? null }),
+          { status: 200 }
+        );
+      }
+      if (cmd === "SET") {
+        if (flag === "NX" && kvStore.has(key)) {
+          return new Response(JSON.stringify({ result: null }), { status: 200 });
+        }
+        kvStore.set(key, value);
+        return new Response(JSON.stringify({ result: "OK" }), { status: 200 });
+      }
+      if (cmd === "DEL") {
+        const existed = kvStore.delete(key) ? 1 : 0;
+        return new Response(JSON.stringify({ result: existed }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "Unsupported" }), { status: 400 });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.KV_REST_API_URL = "https://mock-kv.upstash.io";
+    process.env.KV_REST_API_TOKEN = "mock-token";
+
+    try {
+      const req = makeRequest();
+      const { user, cookie } = await registerUser(
+        {
+          name: "KV User",
+          email: "kv@example.com",
+          password: "password123",
+        },
+        req
+      );
+      expect(user.email).toBe("kv@example.com");
+
+      // Duplicate email rejected with 409
+      await expect(
+        registerUser(
+          { name: "KV Dup", email: "kv@example.com", password: "password123" },
+          req
+        )
+      ).rejects.toThrowError(AuthValidationError);
+
+      // Session validation and password change invalidation
+      expect(await getSessionUser(makeRequest(cookiePair(cookie)))).toEqual(user);
+
+      await changeUserPassword({
+        userId: user.id,
+        currentPassword: "password123",
+        newPassword: "newpassword456",
+      });
+
+      expect(await getSessionUser(makeRequest(cookiePair(cookie)))).toBeNull();
+
+      const relogin = await loginUser(
+        { email: "kv@example.com", password: "newpassword456" },
+        req
+      );
+      expect(relogin.user.id).toBe(user.id);
+    } finally {
+      vi.unstubAllGlobals();
+      delete process.env.KV_REST_API_URL;
+      delete process.env.KV_REST_API_TOKEN;
+    }
   });
 });

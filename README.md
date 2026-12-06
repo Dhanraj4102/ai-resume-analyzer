@@ -61,3 +61,9 @@ npm run typecheck
 npm run build
 npm run start
 ```
+
+## Deploying to Vercel / Serverless
+
+Because Vercel's deployment filesystem (`/var/task`) is read-only:
+1. Set `AUTH_SECRET` (32+ random characters) and your AI key (`GEMINI_API_KEY` or `GROQ_API_KEY`) in **Project Settings → Environment Variables**.
+2. Connect **Upstash Redis** (or set `KV_REST_API_URL` & `KV_REST_API_TOKEN` / `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN`) for persistent user accounts across serverless instances. Without KV configured, auth falls back to `/tmp`, which is ephemeral per serverless instance.
